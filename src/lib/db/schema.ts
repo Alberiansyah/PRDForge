@@ -1,0 +1,66 @@
+import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+
+export const projects = sqliteTable("projects", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  ideaRaw: text("idea_raw").notNull(),
+  meta: text("meta", { mode: "json" }).$type<{ targetUser?: string; platform?: string; notes?: string }>().default({}),
+  outputLanguage: text("output_language").notNull().default("id"), // id | en
+  status: text("status").notNull().default("ide"), // ide | klarifikasi | draft | final
+  sourceProjectId: text("source_project_id"),
+  cloneOptions: text("clone_options", { mode: "json" }).$type<{
+    structure?: boolean; stack?: boolean; apiPatterns?: boolean; criteriaStyle?: boolean;
+  } | null>(),
+  exportCountPaste: integer("export_count_paste").notNull().default(0),
+  exportCountCommit: integer("export_count_commit").notNull().default(0),
+  createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
+});
+
+export const clarifications = sqliteTable("clarifications", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id").notNull().references(() => projects.id),
+  orderNo: integer("order_no").notNull(),
+  question: text("question").notNull(),
+  contextNote: text("context_note"),
+  type: text("type").notNull().default("text"), // choice | multi | text
+  options: text("options", { mode: "json" }).$type<{ label: string; recommended: boolean }[]>().default([]),
+  answer: text("answer"),
+  answeredAt: integer("answered_at"),
+});
+
+export const prdVersions = sqliteTable("prd_versions", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id").notNull().references(() => projects.id),
+  versionNo: integer("version_no").notNull(),
+  contentMd: text("content_md").notNull(),
+  language: text("language").notNull().default("id"),
+  trigger: text("trigger").notNull(), // generate | regenerate_section | translate | clone_adapt | manual_save | restore | revise
+  triggerDetail: text("trigger_detail"),
+  model: text("model"),
+  masterPromptSnapshot: text("master_prompt_snapshot"),
+  promptTokens: integer("prompt_tokens"),
+  completionTokens: integer("completion_tokens"),
+  createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
+});
+
+export const validationResults = sqliteTable("validation_results", {
+  id: text("id").primaryKey(),
+  prdVersionId: text("prd_version_id").notNull().references(() => prdVersions.id),
+  checkKey: text("check_key").notNull(), // sections_complete | criteria_present | no_empty_sections | questions_max5 | opinion_words | source_leakage
+  status: text("status").notNull(), // pass | warning | fail
+  detail: text("detail", { mode: "json" }).$type<Record<string, unknown>>().default({}),
+});
+
+export const settings = sqliteTable("settings", {
+  id: integer("id").primaryKey(),
+  provider: text("provider").notNull().default("openai-compatible"), // openai-compatible (OmniRoute/official) | anthropic
+  baseUrl: text("base_url"),
+  apiKeyEncrypted: text("api_key_encrypted"),
+  model: text("model").notNull().default("cmd/deepseek/deepseek-v4.1-flash"),
+  defaultOutputLanguage: text("default_output_language").notNull().default("id"),
+  masterPromptOverride: text("master_prompt_override"),
+  updatedAt: integer("updated_at").notNull().default(sql`(0)`),
+});

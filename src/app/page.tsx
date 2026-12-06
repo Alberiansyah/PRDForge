@@ -1,101 +1,189 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useEffect, useState } from "react";
+import Link from "next/link";
+
+interface ProjectItem {
+  id: string;
+  slug: string;
+  name: string;
+  status: string;
+  output_language: string;
+  updated_at: number;
+  idea_snippet: string;
+  source_project_id: string | null;
+}
+
+const STATUS: Record<string, { label: string; cls: string }> = {
+  ide: { label: "Ide", cls: "bg-[#2b2b38] text-[color:var(--muted)]" },
+  klarifikasi: { label: "Klarifikasi", cls: "bg-[rgba(245,158,11,0.15)] text-[color:var(--amber)]" },
+  draft: { label: "Draft", cls: "bg-[rgba(99,102,241,0.15)] text-indigo-300" },
+  final: { label: "Final", cls: "bg-[rgba(16,185,129,0.15)] text-[color:var(--green)]" },
+};
+
+export default function Dashboard() {
+  const [items, setItems] = useState<ProjectItem[]>([]);
+  const [q, setQ] = useState("");
+  const [status, setStatus] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [confirmDel, setConfirmDel] = useState<string | null>(null); // slug yang menunggu konfirmasi
+
+  async function load() {
+    setLoading(true);
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    if (status) params.set("status", status);
+    const res = await fetch(`/api/projects?${params}`);
+    const data = await res.json();
+    setItems(data.items ?? []);
+    setLoading(false);
+  }
+
+  useEffect(() => {
+    const t = setTimeout(load, 250);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q, status]);
+
+  async function deleteProject(slug: string) {
+    const res = await fetch(`/api/projects/${slug}`, { method: "DELETE" });
+    if (res.ok) {
+      setItems((prev) => prev.filter((p) => p.slug !== slug));
+      setConfirmDel(null);
+    }
+  }
+
   return (
-    <div className="grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20 font-[family-name:var(--font-geist-sans)]">
-      <main className="flex flex-col gap-8 row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="https://nextjs.org/icons/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="list-inside list-decimal text-sm text-center sm:text-left font-[family-name:var(--font-geist-mono)]">
-          <li className="mb-2">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] px-1 py-0.5 rounded font-semibold">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li>Save and see your changes instantly.</li>
-        </ol>
+    <main className="min-h-screen">
+      <div className="max-w-5xl mx-auto p-6">
+        <header className="flex items-center justify-between mb-8">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-[color:var(--accent)] flex items-center justify-center shadow-[0_4px_14px_rgba(99,102,241,0.3)]">
+              <span className="text-base font-black text-white">P</span>
+            </div>
+            <div>
+              <h1 className="text-lg font-bold leading-tight">PRDForge</h1>
+              <p className="text-xs text-[color:var(--muted)]">Ide → PRD terstruktur siap eksekusi agent</p>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Link href="/settings" className="pf-btn pf-btn-ghost text-xs">
+              ⚙ Pengaturan
+            </Link>
+            <Link href="/projects/new" className="pf-btn pf-btn-primary text-xs">
+              + Proyek Baru
+            </Link>
+          </div>
+        </header>
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="https://nextjs.org/icons/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:min-w-44"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
+        <div className="flex gap-2 mb-6">
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Cari nama atau isi ide…"
+            className="pf-input flex-1"
+          />
+          <div className="pf-seg shrink-0">
+            <button className={status === "" ? "on" : ""} onClick={() => setStatus("")}>Semua</button>
+            <button className={status === "ide" ? "on" : ""} onClick={() => setStatus("ide")}>Ide</button>
+            <button className={status === "klarifikasi" ? "on" : ""} onClick={() => setStatus("klarifikasi")}>Klarifikasi</button>
+            <button className={status === "draft" ? "on" : ""} onClick={() => setStatus("draft")}>Draft</button>
+            <button className={status === "final" ? "on" : ""} onClick={() => setStatus("final")}>Final</button>
+          </div>
+          <Link href="/projects/clone" className="pf-btn text-xs shrink-0" title="Clone & adaptasi PRD lama">
+            ⎘ Clone
+          </Link>
         </div>
-      </main>
-      <footer className="row-start-3 flex gap-6 flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="https://nextjs.org/icons/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
-    </div>
+
+        {loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="pf-card h-28 animate-pulse opacity-40" />
+            ))}
+          </div>
+        ) : items.length === 0 ? (
+          <div className="pf-card border-dashed p-12 text-center">
+            <p className="text-3xl mb-3">📋</p>
+            <p className="font-medium mb-1">
+              {q || status ? "Tidak ada proyek yang cocok" : "Belum ada proyek"}
+            </p>
+            <p className="text-sm text-[color:var(--muted)] mb-4">
+              Mulai dari ide mentah — AI akan mengklarifikasi, menyusun 15 section, dan menandai asumsi.
+            </p>
+            <Link href="/projects/new" className="pf-btn pf-btn-primary text-xs">
+              + Buat proyek pertama
+            </Link>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {items.map((p) => {
+              const s = STATUS[p.status] ?? STATUS.ide;
+              return (
+                <Link
+                  key={p.id}
+                  href={`/projects/${p.slug}`}
+                  className="pf-card block p-4 transition-all hover:border-[#3d3d4d] hover:shadow-[0_4px_20px_rgba(0,0,0,0.3)] group"
+                >
+                  <div className="flex items-center gap-2 mb-2">
+                    <span className={`pf-chip !border-0 ${s.cls}`}>{s.label}</span>
+                    <span className="pf-chip">{p.output_language}</span>
+                    {p.source_project_id && (
+                      <span className="pf-chip bg-[rgba(168,85,247,0.15)] text-purple-300 !border-0">clone</span>
+                    )}
+                    <span className="ml-auto text-[11px] text-[color:var(--muted)] tabular-nums">
+                      {new Date(p.updated_at).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}
+                    </span>
+                  </div>
+                  <h2 className="font-semibold text-sm mb-1 group-hover:text-[color:var(--accent-hover)] transition-colors">
+                    {p.name}
+                  </h2>
+                  <p className="text-xs text-[color:var(--muted)] line-clamp-2 leading-relaxed">{p.idea_snippet}</p>
+                  <div className="mt-2 pt-2 border-t flex justify-end" style={{ borderColor: "var(--border)" }}>
+                    {confirmDel === p.slug ? (
+                      <span className="flex items-center gap-2 text-[11px]">
+                        <span className="text-[color:var(--amber)]">Hapus proyek ini beserta semua versinya?</span>
+                        <button
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            deleteProject(p.slug);
+                          }}
+                          className="rounded px-2 py-1 font-semibold text-white transition-colors"
+                          style={{ background: "var(--red)" }}
+                        >
+                          Ya, hapus
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setConfirmDel(null);
+                          }}
+                          className="rounded px-2 py-1 border border-[color:var(--border)] text-[color:var(--muted)] hover:text-white"
+                        >
+                          Batal
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setConfirmDel(p.slug);
+                        }}
+                        title="Hapus proyek"
+                        className="text-[11px] text-[color:var(--muted)] hover:text-[color:var(--red)] opacity-0 group-hover:opacity-100 transition-opacity"
+                      >
+                        🗑 Hapus
+                      </button>
+                    )}
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </main>
   );
 }
