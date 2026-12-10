@@ -9,7 +9,7 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
   if (!project) return NextResponse.json({ error: "Proyek tidak ditemukan" }, { status: 404 });
   const { searchParams } = new URL(req.url);
   const mode = searchParams.get("mode") === "commit" ? "commit" : "paste";
-  const filename = searchParams.get("filename") === "PRD" ? "PRD.md" : `${project.slug}-prd-v${(await latestVersion(project.id))?.versionNo ?? 1}.md`;
+  const filename = searchParams.get("filename") === "PRD" ? "PRD.md" : `prd-${project.slug}.md`;
 
   const latest = await latestVersion(project.id);
   if (!latest) return NextResponse.json({ error: "PRD belum ada" }, { status: 404 });

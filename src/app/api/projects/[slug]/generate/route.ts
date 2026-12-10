@@ -2,8 +2,9 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { projects, clarifications, settings } from "@/lib/db/schema";
 import { eq, asc } from "drizzle-orm";
-import { getLlmConfig } from "@/lib/llm";
+import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { masterPromptFor, saveVersion, latestVersion } from "@/lib/generator";
+import { changePromptFor } from "@/lib/prompts";
 
 export const maxDuration = 600;
 
@@ -62,7 +63,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const body = await req.json().catch(() => ({}));
   const useClarifications = body.use_clarifications !== false;
 
-  const cfg = getLlmConfig();
+  let cfg = getLlmConfig();
   const lang = project.outputLanguage;
   const setting = db.select().from(settings).all()[0];
 
@@ -97,15 +98,24 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
     }
   }
 
-  const mp = masterPromptFor(lang, setting?.masterPromptOverride);
+  const isChange = project.meta?.kind === "change";
+  const mp = isChange ? changePromptFor(lang) : masterPromptFor(lang, setting?.masterPromptOverride);
   const system = mp;
-  const user = `Ide produk:\n\n${project.ideaRaw}${project.meta?.targetUser ? `\n\nTarget pengguna: ${project.meta.targetUser}` : ""}${project.meta?.platform ? `\nPlatform: ${project.meta.platform}` : ""}${qa ? `\n\nJawaban klarifikasi:\n${qa}` : ""}${cloneRef}\n\nBuat PRD lengkap sesuai struktur wajib.`;
+  // kontrak repo: dari proyek ini sendiri, atau dari proyek sumber bila ini clone
+  let contractNote = project.meta?.contractNote?.trim() ?? "";
+  if (!contractNote && project.sourceProjectId) {
+    const srcMeta = db.select({ meta: projects.meta }).from(projects).where(eq(projects.id, project.sourceProjectId)).get();
+    contractNote = srcMeta?.meta?.contractNote?.trim() ?? "";
+  }
+  const user = isChange
+    ? `Perubahan yang diinginkan:\n\n${project.ideaRaw}${qa ? `\n\nJawaban klarifikasi:\n${qa}` : ""}\n\nTulis PRD perubahan sesuai struktur wajib — ringkas, relatif terhadap produk yang sudah jadi.${contractNote ? `\n\n===== KONTRAK REPO (patuhi; klasifikasi review flags terhadap kontrak ini) =====\n\n${contractNote}` : ""}`
+    : `Ide produk:\n\n${project.ideaRaw}${project.meta?.targetUser ? `\n\nTarget pengguna: ${project.meta.targetUser}` : ""}${project.meta?.platform ? `\nPlatform: ${project.meta.platform}` : ""}${qa ? `\n\nJawaban klarifikasi:\n${qa}` : ""}${cloneRef}\n\nBuat PRD lengkap sesuai struktur wajib.${contractNote ? `\n\n===== KONTRAK WAJIB (keputusan yang HARUS dipatuhi dan disertakan dalam PRD hasil — verifikasi semua poin ini terjawab di section yang relevan) =====\n\n${contractNote}` : ""}`;
 
   const encoder = new TextEncoder();
   const upstream = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
-    body: JSON.stringify({ model: cfg.model, stream: true, max_tokens: 65536, messages: [
+    body: JSON.stringify({ model: cfg.model, ...reasoningField(cfg), stream: true, max_tokens: cfg.maxTokens, messages: [
       { role: "system", content: system },
       { role: "user", content: user },
     ] }),
@@ -120,6 +130,9 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
     async start(controller) {
       const encoder2 = encoder;
       try {
+        // kirim info konfigurasi efektif ke UI (tampil live di status bar)
+        const meta = { type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: cfg.maxTokens };
+        controller.enqueue(encoder2.encode(`data: ${JSON.stringify(meta)}\n\n`));
         // putaran 1: generate penuh
         const thinkEvt = (t: string) =>
           controller.enqueue(encoder2.encode(`data: ${JSON.stringify({ type: "thinking", text: t })}\n\n`));
@@ -131,34 +144,72 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
         let content = result.content;
         let totalUsage = result.usage;
 
-        // auto-continue: dokumen belum utuh (gateway memotong di ~13-21k token) → minta lanjutan
+        // auto-continue (PRD produk penuh saja — PRD perubahan ringkas, cukup 1 pass):
+        // dokumen belum utuh (cut / koneksi putus) → minta lanjutan, dengan retry
         let continuations = 0;
-        while (!docComplete(content) && continuations < 3 && content.trim().length > 0) {
+        while (!isChange && !docComplete(content) && continuations < 3 && content.trim().length > 0) {
           continuations++;
+          const cutReason = result.finish === "length" ? "output dipotong (max_tokens)" : "koneksi upstream terputus tanpa tanda selesai";
           controller.enqueue(
-            encoder2.encode(`data: ${JSON.stringify({ type: "warn", message: `Dokumen belum utuh (gateway memotong) — meminta lanjutan #${continuations}…` })}\n\n`)
+            encoder2.encode(`data: ${JSON.stringify({ type: "warn", message: `Dokumen belum utuh (${cutReason}) — meminta lanjutan #${continuations}…` })}\n\n`)
           );
-          const tail = content.slice(-1200);
-          const contRes = await fetch(`${cfg.baseUrl}/chat/completions`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
-            body: JSON.stringify({
-              model: cfg.model,
-              stream: true,
-              max_tokens: 65536,
-              messages: [
-                { role: "system", content: system },
-                { role: "user", content: user },
-                { role: "assistant", content: tail },
-                {
-                  role: "user",
-                  content:
-                    "Lanjutkan TEPAT dari titik output berhenti — jangan ulangi teks apa pun, jangan mulai dari awal, jangan tambah komentar. Lanjutkan dokumen hingga section 15 selesai.",
-                },
-              ],
-            }),
-          }).catch((e) => e);
-          if (contRes instanceof Error || !contRes.ok) break;
+          const tail = content.slice(-4000);
+          // baca ulang settings: perubahan max_tokens/effort/model di tengah streaming
+          // berlaku pada segmen auto-continue berikutnya (live)
+          const cfgNow = getLlmConfig();
+          const changed = cfgNow.model !== cfg.model || cfgNow.effort !== cfg.effort || cfgNow.maxTokens !== cfg.maxTokens;
+          if (changed) {
+            cfg = cfgNow;
+            controller.enqueue(
+              encoder2.encode(`data: ${JSON.stringify({ type: "meta", model: cfgNow.model, effort: cfgNow.effort || "default", max_tokens: cfgNow.maxTokens })}\n\n`)
+            );
+          }
+          // retry lanjutan 2x (koneksi putus / gateway error sementara)
+          let contRes: Response | null = null;
+          let contErr = "";
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            if (attempt > 1) {
+              controller.enqueue(
+                encoder2.encode(`data: ${JSON.stringify({ type: "warn", message: `Permintaan lanjutan gagal (${contErr}) — mencoba ulang (percobaan 2/2)…` })}\n\n`)
+              );
+              await new Promise((r) => setTimeout(r, 1500));
+            }
+            const attemptRes = await fetch(`${cfgNow.baseUrl}/chat/completions`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfgNow.apiKey}` },
+              body: JSON.stringify({
+                model: cfgNow.model,
+                ...reasoningField(cfgNow),
+                stream: true,
+                max_tokens: cfgNow.maxTokens,
+                messages: [
+                  { role: "system", content: system },
+                  {
+                    role: "user",
+                    content:
+                      `${user}\n\n---\nKita sedang menulis PRD di atas, tetapi respons terputus di tengah. ` +
+                      `Berikut bagian akhir yang sudah tertulis (jangan diulang, jangan diringkas ulang):\n\n<snip>\n${tail}\n</snip>\n\n` +
+                      `Tugas kamu: tulis KELANJUTAN langsung dari titik teks di <snip> berhenti — mulai dari kata/ kalimat terakhir yang terpotong, ` +
+                      `tanpa pengantar ("Baik", "Berikut"), tanpa mengulang bagian apa pun, dan selesaikan hingga section 15 berakhir lengkap.`,
+                  },
+                ],
+              }),
+            }).catch((e) => (e instanceof Error ? e : new Error(String(e))));
+            if (attemptRes instanceof Error) { contErr = attemptRes.message; continue; }
+            if (!attemptRes.ok) {
+              const txt = await attemptRes.text().catch(() => "");
+              contErr = `LLM ${attemptRes.status}: ${txt.slice(0, 160)}`;
+              continue;
+            }
+            contRes = attemptRes;
+            break;
+          }
+          if (!contRes) {
+            controller.enqueue(
+              encoder2.encode(`data: ${JSON.stringify({ type: "error", message: `Lanjutan #${continuations} gagal 2x: ${contErr}. PRD sejauh ini tetap tersimpan — jalankan generate ulang atau regenerasi section yang hilang.` })}\n\n`)
+            );
+            break;
+          }
           result = await pumpStream(contRes as Response, (t) => {
             controller.enqueue(encoder2.encode(`data: ${JSON.stringify({ type: "content", text: t })}\n\n`));
           }, undefined, thinkEvt);
@@ -174,10 +225,22 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
             totalUsage = result.usage;
           }
         }
-        if (!docComplete(content)) {
-          controller.enqueue(encoder2.encode(`data: ${JSON.stringify({ type: "warn", message: "Dokumen masih belum utuh setelah lanjutan — jalankan regenerasi section yang hilang." })}\n\n`));
+        if (!isChange && !docComplete(content)) {
+          controller.enqueue(encoder2.encode(`data: ${JSON.stringify({ type: "error", message: "Dokumen masih belum utuh setelah 3 lanjutan — PRD tersimpan sejauh ini (draft). Jalankan generate ulang, atau pakai 'Regen Section' untuk bagian yang hilang." })}\n\n`));
         }
         content = content.trim();
+        // validasi: PRD perubahan pakai check khusus struktur ringkas
+        const srcName = project.sourceProjectId
+          ? db.select().from(projects).where(eq(projects.id, project.sourceProjectId)).get()?.name
+          : null;
+        let checks;
+        if (isChange) {
+          const { validateChangePrd } = await import("@/lib/validate");
+          checks = validateChangePrd(content, lang, srcName);
+        } else {
+          const { validatePrd } = await import("@/lib/validate");
+          checks = validatePrd(content, lang, srcName);
+        }
         const saved = await saveVersion({
           projectId: project.id,
           contentMd: content,
@@ -187,9 +250,8 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
           masterPromptSnapshot: system,
           promptTokens: totalUsage?.prompt_tokens ?? null,
           completionTokens: totalUsage?.completion_tokens ?? null,
-          sourceProjectName: project.sourceProjectId
-            ? db.select().from(projects).where(eq(projects.id, project.sourceProjectId)).get()?.name
-            : null,
+          sourceProjectName: srcName,
+          checks,
         });
         if (content.trim() && project.status !== "final") {
           db.update(projects).set({ status: "draft", updatedAt: Date.now() }).where(eq(projects.id, project.id)).run();

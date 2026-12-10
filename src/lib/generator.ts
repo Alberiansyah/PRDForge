@@ -7,7 +7,7 @@ import { validatePrd } from "@/lib/validate";
 import { uuid } from "@/lib/crypto";
 import { eq, desc } from "drizzle-orm";
 
-export type Trigger = "generate" | "regenerate_section" | "translate" | "clone_adapt" | "manual_save" | "restore" | "revise";
+export type Trigger = "generate" | "regenerate_section" | "translate" | "clone_adapt" | "manual_save" | "restore" | "revise" | "import";
 
 export interface VersionRow {
   id: string;
@@ -42,6 +42,8 @@ export async function saveVersion(opts: {
   promptTokens?: number | null;
   completionTokens?: number | null;
   sourceProjectName?: string | null;
+  /** pra-hitung validasi (mis. PRD perubahan pakai validateChangePrd) — bila diabaikan, validatePrd dipakai */
+  checks?: { key: string; status: string; detail: Record<string, unknown> }[];
 }) {
   const versionNo = await nextVersionNo(opts.projectId);
   const id = uuid();
@@ -60,7 +62,7 @@ export async function saveVersion(opts: {
       completionTokens: opts.completionTokens ?? null,
     })
     .run();
-  const checks = validatePrd(opts.contentMd, opts.language, opts.sourceProjectName ?? null);
+  const checks = opts.checks ?? validatePrd(opts.contentMd, opts.language, opts.sourceProjectName ?? null);
   for (const c of checks) {
     db.insert(validationResults)
       .values({ id: uuid(), prdVersionId: id, checkKey: c.key, status: c.status, detail: c.detail })

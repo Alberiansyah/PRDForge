@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import { getLlmConfig } from "@/lib/llm";
+import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { saveVersion, latestVersion, sectionRegenPrompt } from "@/lib/generator";
 
 export const maxDuration = 600;
@@ -26,6 +26,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
     body: JSON.stringify({
       model: cfg.model,
+      ...reasoningField(cfg),
       stream: true,
       max_tokens: 8192,
       messages: [

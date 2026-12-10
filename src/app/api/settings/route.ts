@@ -21,6 +21,8 @@ export async function GET() {
       base_url: s.baseUrl,
       api_key_set: Boolean(s.apiKeyEncrypted),
       model: s.model,
+      reasoning_effort: s.reasoningEffort,
+      max_tokens: s.maxTokens, // null = default 179200
       default_output_language: s.defaultOutputLanguage,
       master_prompt_override: s.masterPromptOverride ?? "",
     },
@@ -35,6 +37,19 @@ export async function PUT(req: NextRequest) {
   if (body.base_url !== undefined) patch.baseUrl = String(body.base_url);
   if (body.api_key) patch.apiKeyEncrypted = encrypt(String(body.api_key)); // kosong = tidak diubah
   if (body.model !== undefined) patch.model = String(body.model);
+  if (body.reasoning_effort !== undefined) {
+    const v = String(body.reasoning_effort);
+    patch.reasoningEffort = ["", "low", "medium", "high"].includes(v) ? v : "";
+  }
+  if (body.max_tokens !== undefined) {
+    // null / string kosong = kembali ke default 179200; selain itu clamp 1024..200000
+    const raw = body.max_tokens;
+    if (raw === null || raw === "") patch.maxTokens = null;
+    else {
+      const n = Number(raw);
+      patch.maxTokens = Number.isFinite(n) ? Math.min(200000, Math.max(1024, Math.round(n))) : null;
+    }
+  }
   if (body.default_output_language !== undefined) patch.defaultOutputLanguage = body.default_output_language === "en" ? "en" : "id";
   if (body.master_prompt_override !== undefined) patch.masterPromptOverride = String(body.master_prompt_override || "") || null;
   db.update(settings).set(patch).where(eq(settings.id, 1)).run();
@@ -45,6 +60,8 @@ export async function PUT(req: NextRequest) {
       base_url: s.baseUrl,
       api_key_set: Boolean(s.apiKeyEncrypted),
       model: s.model,
+      reasoning_effort: s.reasoningEffort,
+      max_tokens: s.maxTokens,
       default_output_language: s.defaultOutputLanguage,
       master_prompt_override: s.masterPromptOverride ?? "",
     },

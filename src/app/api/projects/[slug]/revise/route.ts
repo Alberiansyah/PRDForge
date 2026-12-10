@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import { getLlmConfig } from "@/lib/llm";
+import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { saveVersion, latestVersion, revisePrompt } from "@/lib/generator";
 
 export const maxDuration = 600;
@@ -74,7 +74,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const upstream = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
-    body: JSON.stringify({ model: cfg.model, stream: true, max_tokens: 65536, messages: [
+    body: JSON.stringify({ model: cfg.model, ...reasoningField(cfg), stream: true, max_tokens: cfg.maxTokens, messages: [
       { role: "system", content: system },
       { role: "user", content: user },
     ] }),
@@ -90,6 +90,10 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
       try {
         const thinkEvt = (t: string) =>
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "thinking", text: t })}\n\n`));
+        // info konfigurasi efektif ke UI
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: cfg.maxTokens })}\n\n`)
+        );
         let result = await pumpStream(upstream as Response, (t) => {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "content", text: t })}\n\n`));
         }, thinkEvt);
@@ -109,8 +113,9 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
             body: JSON.stringify({
               model: cfg.model,
+              ...reasoningField(cfg),
               stream: true,
-              max_tokens: 65536,
+              max_tokens: cfg.maxTokens,
               messages: [
                 { role: "system", content: system },
                 { role: "user", content: user },

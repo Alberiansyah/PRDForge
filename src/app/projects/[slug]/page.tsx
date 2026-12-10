@@ -135,6 +135,7 @@ export default function Workspace() {
     status: string;
     output_language: string;
     slug: string;
+    meta?: { targetUser?: string; platform?: string; contractNote?: string };
   } | null>(null);
   const [source, setSource] = useState<{ slug: string; name: string } | null>(null);
   const [content, setContent] = useState("");
@@ -160,6 +161,129 @@ export default function Workspace() {
   const [openQError, setOpenQError] = useState("");
   const [thinkText, setThinkText] = useState("");
   const [thinkOpen, setThinkOpen] = useState(false); // panel thinking terbuka manual
+  // konteks kontrak repo — dikirim ke AI di tiap generate proyek ini (dan clone-nya)
+  const [contractNote, setContractNote] = useState("");
+  const [contractBusy, setContractBusy] = useState(false);
+  const [repoPath, setRepoPath] = useState(() => (typeof window !== "undefined" ? localStorage.getItem("pf-repo-path") ?? "" : ""));
+  const [agentCount, setAgentCount] = useState<number | null>(null);
+  const dirInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Kontrak: kirim daftar {name, content} ke server, simpan hasilnya
+  async function importFromFiles(files: { name: string; content: string }[], folderName: string) {
+    if (!files.length) return setStatus("Tidak ada AGENTS.md/CLAUDE.md/docs kontrak di folder itu.");
+    setContractBusy(true);
+    try {
+      const res = await fetch(`/api/projects/${slug}/import-contract`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setContractNote(data.contract_note);
+        setStatus(`Kontrak diambil dari "${folderName}": ${data.files.join(", ")} (${(data.chars ?? 0).toLocaleString("id-ID")} kar)`);
+      } else {
+        setStatus(`Error: ${data.error ?? res.status}`);
+      }
+    } finally {
+      setContractBusy(false);
+    }
+  }
+
+  async function importFromDirHandle(dir: FileSystemDirectoryHandle) {
+    setContractBusy(true);
+    try {
+      const files: { name: string; content: string }[] = [];
+      const read = async (h: FileSystemFileHandle, name: string) => {
+        const f = await h.getFile();
+        if (f.size > 300_000) return;
+        files.push({ name, content: await f.text() });
+      };
+      const RE = /kontrak|contract|module|adding|architecture|convention/i;
+      for (const k of ["AGENTS.md", "CLAUDE.md"]) {
+        try { await read(await dir.getFileHandle(k), k); } catch {}
+      }
+      try {
+        const docs = await dir.getDirectoryHandle("docs");
+        for await (const [name, h] of (docs as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle | FileSystemDirectoryHandle]> }).entries()) {
+          if (h.kind === "file" && name.endsWith(".md") && RE.test(name)) await read(h as FileSystemFileHandle, `docs/${name}`);
+        }
+      } catch {}
+      await importFromFiles(files, dir.name);
+    } finally {
+      setContractBusy(false);
+    }
+  }
+
+  async function pickContractFolder() {
+    // jalur 1: File System Access API (Chrome/Edge) — dialog folder native
+    const dp = (window as { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
+    if (dp) {
+      let dir: FileSystemDirectoryHandle;
+      try {
+        dir = await dp.call(window);
+      } catch {
+        return; // user batal
+      }
+      return importFromDirHandle(dir);
+    }
+    // jalur 2 (fallback semua browser): input webkitdirectory
+    dirInputRef.current?.click();
+  }
+
+  async function onDirInput(e: React.ChangeEvent<HTMLInputElement>) {
+    const all = Array.from(e.target.files ?? []);
+    if (!all.length) return;
+    const folderName = (all[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split("/")[0] ?? "folder";
+    const RE = /kontrak|contract|module|adding|architecture|convention/i;
+    const files = await Promise.all(
+      all
+        .filter((f) => {
+          const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath ?? f.name;
+          return /^(AGENTS\.md|CLAUDE\.md)$/.test(f.name) || (rel.startsWith("docs/") && rel.endsWith(".md") && RE.test(rel));
+        })
+        .filter((f) => f.size <= 300_000)
+        .map(async (f) => ({
+          name: ((f as File & { webkitRelativePath?: string }).webkitRelativePath ?? f.name).split("/").slice(1).join("/") || f.name,
+          content: await f.text(),
+        }))
+    );
+    await importFromFiles(files, folderName);
+    e.target.value = "";
+  }
+  // konfigurasi LLM efektif untuk streaming berjalan — dikirim server via SSE "meta",
+  // diperbarui live kalau user mengubah Settings saat generate masih jalan
+  const [llmMeta, setLlmMeta] = useState<{ model: string; effort: string; max_tokens: number } | null>(null);
+
+  // toast: pemberitahuan penting (error/warn/ok) — auto-dismiss, error lebih lama
+  const [toasts, setToasts] = useState<{ id: number; kind: "error" | "warn" | "ok"; text: string }[]>([]);
+  const toastSeq = useRef(0);
+  const pushToast = useCallback((kind: "error" | "warn" | "ok", text: string) => {
+    const id = ++toastSeq.current;
+    setToasts((t) => [...t.slice(-4), { id, kind, text }]);
+    const ttl = kind === "error" ? 15000 : kind === "warn" ? 9000 : 5000;
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), ttl);
+  }, []);
+
+  // live update badge konfigurasi saat Settings diubah di tab/halaman lain
+  useEffect(() => {
+    let ch: BroadcastChannel | null = null;
+    try {
+      ch = new BroadcastChannel("pf-settings");
+      ch.onmessage = () => {
+        fetch("/api/settings").then((r) => r.json()).then((d) => {
+          const s = d.setting;
+          if (s.model) setLlmMeta({ model: s.model, effort: s.reasoning_effort || "default", max_tokens: s.max_tokens ?? 179200 });
+        });
+      };
+    } catch {}
+    return () => { try { ch?.close(); } catch {} };
+  }, []);
+  const [agentPrompt, setAgentPrompt] = useState<string | null>(null);
+  const [agentLoading, setAgentLoading] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [designBusy, setDesignBusy] = useState(false);
+  const [hasDesign, setHasDesign] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const thinkRef = useRef<HTMLDivElement>(null);
@@ -226,6 +350,7 @@ export default function Workspace() {
     if (!res.ok) return;
     const data = await res.json();
     setProject(data.project);
+    setContractNote(data.project.meta?.contractNote ?? "");
     setSource(data.source_project);
     if (data.latest_prd) {
       setContent(data.latest_prd.content_md);
@@ -236,6 +361,8 @@ export default function Workspace() {
     }
     const cl = await fetch(`/api/projects/${slug}/clarifications`).then((r) => r.json());
     setClarifications(cl.items ?? []);
+    const ds = await fetch(`/api/projects/${slug}/design`).then((r) => r.json());
+    if (ds.design_md) setHasDesign(true);
     loadVersions();
   }, [slug, loadVersions]);
 
@@ -293,7 +420,9 @@ export default function Workspace() {
       });
       if (!res.ok || !res.body) {
         const data = await res.json().catch(() => ({}));
-        setStatus(`Error: ${data.error ?? res.status}`);
+        const msg = `Error: ${data.error ?? res.status}`;
+        setStatus(msg);
+        pushToast("error", data.error ? `Gagal: ${data.error}` : `Gagal: server merespons ${res.status}`);
         setStreaming(false);
         return;
       }
@@ -337,8 +466,11 @@ export default function Workspace() {
                 // jawaban mulai mengalir → kembali ke preview bila masih di think
                 setTab((prev) => (prev === "think" && !thinkOpen ? "preview" : prev));
               }
-              if (ev.type === "warn") setStatus(ev.message);
-              if (ev.type === "error") setStatus(`Error: ${ev.message}`);
+              if (ev.type === "meta") {
+                setLlmMeta({ model: ev.model ?? "", effort: ev.effort ?? "default", max_tokens: ev.max_tokens ?? 0 });
+              }
+              if (ev.type === "warn") { setStatus(ev.message); pushToast("warn", ev.message); }
+              if (ev.type === "error") { setStatus(`Error: ${ev.message}`); pushToast("error", ev.message); }
               if (ev.type === "done") {
                 done = true;
                 setPrdVersion(ev.version_no);
@@ -352,17 +484,24 @@ export default function Workspace() {
                   }))
                 );
                 setStatus(`Selesai — v${ev.version_no} tersimpan`);
+                const fails = (ev.validations ?? []).filter((v: { status?: string }) => v.status === "fail").length;
+                pushToast("ok", `PRD v${ev.version_no} tersimpan${fails ? ` — ${fails} validasi gagal (cek panel validasi)` : ""}`);
               }
             } catch {}
           }
         }
       }
-      if (!done && acc) setStatus("Selesai (stream terputus sebelum final)");
+      if (!done && acc) {
+        setStatus("Stream terputus di tengah jalan — teks sejauh ini tetap tersimpan di editor (autosave). Jalankan lagi atau regen section yang hilang.");
+        pushToast("error", "Koneksi stream terputus tanpa tanda selesai. Teks sejauh ini tetap ada — jalankan ulang generate atau regen section yang hilang.");
+      }
       setSavedContent(acc);
       loadVersions();
       fetch(`/api/projects/${slug}`).then((r) => r.json()).then((d) => setProject(d.project));
     } catch (err) {
-      setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus(`Error: ${msg}`);
+      pushToast("error", `Koneksi ke server gagal: ${msg}`);
     }
     setStreaming(false);
   }
@@ -476,6 +615,40 @@ export default function Workspace() {
     a.click();
   }
 
+  /** Generate DESIGN.md via LLM lalu muat prompt agent. */
+  async function generateDesign() {
+    setDesignBusy(true);
+    setStatus("Menyusun DESIGN.md (token visual + aturan anti-slop)…");
+    try {
+      const res = await fetch(`/api/projects/${slug}/design`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setHasDesign(true);
+      setStatus("DESIGN.md tersimpan — dipakai sebagai konteks visual prompt agent.");
+      await loadAgentPrompt();
+    } catch (err) {
+      setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setDesignBusy(false);
+    }
+  }
+
+  async function loadAgentPrompt() {
+    setAgentLoading(true);
+    try {
+      const res = await fetch(`/api/projects/${slug}/agent-prompt`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setAgentPrompt(data.prompt);
+      setAgentCount(data.char_count ?? null);
+      setAgentOpen(true);
+    } catch (err) {
+      setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAgentLoading(false);
+    }
+  }
+
   const dirty = content !== savedContent;
 
   if (!project)
@@ -554,7 +727,37 @@ export default function Workspace() {
               <span className={streaming ? "text-indigo-300" : dirty ? "text-[color:var(--amber)]" : "text-[color:var(--muted)]"}>
                 {status || (dirty ? "Belum tersimpan (autosave 5 detik)…" : "Siap")}
               </span>
-              {streaming && <span className="ml-auto text-[color:var(--muted)]">jangan tutup tab</span>}
+              {llmMeta && (
+                <span
+                  className="ml-auto shrink-0 font-mono text-[10px] px-2 py-0.5 rounded"
+                  style={{ background: "var(--surface-2)", color: "var(--muted)" }}
+                  title="Konfigurasi LLM efektif untuk stream ini — ikut berubah kalau Settings diubah saat streaming (berlaku di segmen berikutnya)"
+                >
+                  {llmMeta.model} · effort {llmMeta.effort} · max {llmMeta.max_tokens.toLocaleString("id-ID")}
+                </span>
+              )}
+              {streaming && !llmMeta && <span className="ml-auto text-[color:var(--muted)]">jangan tutup tab</span>}
+            </div>
+
+            {/* toast: notifikasi error/warn/sukses */}
+            <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+              {toasts.map((t) => (
+                <div
+                  key={t.id}
+                  onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))}
+                  className={`cursor-pointer rounded-lg px-4 py-3 text-xs shadow-lg border ${
+                    t.kind === "error"
+                      ? "bg-red-950/95 text-red-200 border-red-800"
+                      : t.kind === "warn"
+                        ? "bg-amber-950/95 text-amber-200 border-amber-800"
+                        : "bg-emerald-950/95 text-emerald-200 border-emerald-800"
+                  }`}
+                  role="status"
+                >
+                  <span className="font-semibold mr-1">{t.kind === "error" ? "✕" : t.kind === "warn" ? "⚠" : "✓"}</span>
+                  {t.text}
+                </div>
+              ))}
             </div>
 
             {/* tabs */}
@@ -721,8 +924,182 @@ export default function Workspace() {
               )}
             </div>
 
-            {/* klarifikasi — ringkasan + tombol buka modal */}
+            {/* agent prompt — PRD + DESIGN.md + aturan anti-slop untuk agentic coding AI */}
+            {content && (
             <div className="pf-card p-4">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)] mb-3">Konteks kontrak repo (untuk clone/generate)</h2>
+              <p className="text-xs text-[color:var(--muted)] mb-2 leading-relaxed">
+                Tempel kontrak yang harus dipatuhi PRD (mis. kontrak module repo target). Disimpan sekali di proyek ini — otomatis dikirim ke AI <b>setiap</b> generate, termasuk hasil clone dari proyek ini. Tidak perlu menulisnya di tiap ide.
+              </p>
+              <textarea
+                value={contractNote}
+                onChange={(e) => setContractNote(e.target.value)}
+                rows={4}
+                placeholder="mis. baris kontrak module KitForge (route /apps/..., permission v1, registry.ts, tanpa hotkey global)…"
+                className="pf-input font-mono text-[11px]"
+              />
+              <div className="flex items-center gap-2 mt-2">
+                <button
+                  onClick={pickContractFolder}
+                  disabled={contractBusy}
+                  className="pf-btn text-xs whitespace-nowrap"
+                  title="Pilih folder repo via dialog sistem — AGENTS.md/CLAUDE.md + docs kontrak dibaca langsung"
+                >
+                  📁 Pilih folder repo
+                </button>
+                <input
+                  type="file"
+                  multiple
+                  // @ts-expect-error atribut non-standar (fallback pilih folder untuk semua browser)
+                  webkitdirectory=""
+                  ref={dirInputRef}
+                  className="hidden"
+                  onChange={onDirInput}
+                />
+                <input
+                  value={repoPath}
+                  onChange={(e) => setRepoPath(e.target.value)}
+                  placeholder="path repo target, mis. E:\App\KitForge"
+                  className="pf-input font-mono text-[11px] flex-1"
+                />
+                <button
+                  onClick={async () => {
+                    setContractBusy(true);
+                    try {
+                      const res = await fetch(`/api/projects/${slug}/import-contract`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ repo_path: repoPath }),
+                      });
+                      const data = await res.json().catch(() => ({}));
+                      if (res.ok) {
+                        setContractNote(data.contract_note);
+                        try {
+                          localStorage.setItem("pf-repo-path", repoPath.trim());
+                          const paths: string[] = JSON.parse(localStorage.getItem("pf-repo-paths") ?? "[]");
+                          if (!paths.includes(repoPath.trim())) localStorage.setItem("pf-repo-paths", JSON.stringify([repoPath.trim(), ...paths].slice(0, 8)));
+                        } catch {}
+                        setStatus(`Kontrak diambil dari repo: ${data.files.join(", ")} (${(data.chars ?? 0).toLocaleString("id-ID")} kar)`);
+                      } else {
+                        setStatus(`Error: ${data.error ?? res.status}`);
+                      }
+                    } finally {
+                      setContractBusy(false);
+                    }
+                  }}
+                  disabled={contractBusy || !repoPath.trim()}
+                  className="pf-btn text-xs whitespace-nowrap"
+                  title="Baca AGENTS.md/CLAUDE.md + docs/*.md kontrak dari repo, isi kolom di atas otomatis"
+                >
+                  ⬇ Ambil dari repo
+                </button>
+              </div>
+              <button
+                onClick={async () => {
+                  setContractBusy(true);
+                  try {
+                    const res = await fetch(`/api/projects/${slug}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ meta: { ...(project?.meta ?? {}), contractNote } }),
+                    });
+                    if (res.ok) setStatus("Konteks kontrak tersimpan.");
+                  } finally {
+                    setContractBusy(false);
+                  }
+                }}
+                disabled={contractBusy || (project?.meta?.contractNote ?? "") === contractNote}
+                className="pf-btn text-xs mt-2"
+              >
+                {contractBusy ? "⏳ Menyimpan…" : "💾 Simpan Konteks"}
+              </button>
+            </div>
+            )}
+
+            {content && (
+              <div className="pf-card p-4">
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)] mb-3">Agent Prompt</h2>
+                <p className="text-xs text-[color:var(--muted)] mb-3 leading-relaxed">
+                  Prompt implementasi siap-tempel untuk Claude Code / Cursor / agent coding —
+                  aturan anti-slop{hasDesign ? " + DESIGN.md " : " "}<span className="text-[color:var(--amber)]">{hasDesign ? "terpasang ✓" : "(DESIGN.md belum digenerate — opsional tapi disarankan)"}</span>
+                </p>
+                {agentCount !== null && (
+                  <p className="pf-hint mb-3">Total {(agentCount ?? 0).toLocaleString("id-ID")} karakter — terbesar biasanya isi PRD itu sendiri. Untuk eksekusi module, gunakan prompt dari proyek clone-nya (bukan proyek induk — PRD induk hanya referensi cloning).</p>
+                )}
+                <div className="space-y-2">
+                  <button
+                    onClick={generateDesign}
+                    disabled={designBusy || streaming}
+                    className={`pf-btn w-full text-xs ${hasDesign ? "" : "pf-btn-primary"}`}
+                  >
+                    {designBusy ? "⏳ Menyusun…" : hasDesign ? "↻ Regenerasi DESIGN.md" : "🎨 Generate DESIGN.md"}
+                  </button>
+                  <button onClick={loadAgentPrompt} disabled={agentLoading} className="pf-btn pf-btn-primary w-full text-xs">
+                    {agentLoading ? "⏳ Menyusun…" : "🤖 Susun Prompt Agent"}
+                  </button>
+                </div>
+                {agentOpen && agentPrompt && (
+                  <div className="mt-3 space-y-2">
+                    <p className="text-[11px] text-[color:var(--muted)] tabular-nums">
+                      {agentPrompt.length.toLocaleString("id-ID")} karakter — tempel sebagai prompt pertama di agent.
+                    </p>
+                    <button
+                      onClick={() => {
+                        const a = document.createElement("a");
+                        a.href = `/api/projects/${slug}/design?download=1`;
+                        a.download = "";
+                        a.click();
+                      }}
+                      disabled={!hasDesign}
+                      className="pf-btn w-full text-xs"
+                      title="Download DESIGN.md sebagai file — simpan di root repo target supaya prompt ringkas valid"
+                    >
+                      ⬇ DESIGN.md (file)
+                    </button>
+                    <button
+                      onClick={async () => {
+                        const res = await fetch(`/api/projects/${slug}/agent-prompt?embed=0&prd_file=${encodeURIComponent("docs/prd-" + slug + ".md")}`);
+                        const data = await res.json().catch(() => ({}));
+                        if (res.ok) {
+                          navigator.clipboard.writeText(data.prompt).then(() => setStatus(`Prompt ringkas disalin (${(data.char_count ?? 0).toLocaleString("id-ID")} kar) — PRD dibaca agent dari file di repo`));
+                        } else {
+                          setStatus(`Error: ${data.error ?? res.status}`);
+                        }
+                      }}
+                      className="pf-btn w-full text-xs"
+                      title="Aturan + instruksi baca file PRD/AGENTS.md/DESIGN.md dari repo — tanpa embed isi (jauh lebih kecil)"
+                    >
+                      📋 Copy Prompt Ringkas (baca file dari repo)
+                    </button>
+                    <button
+                      onClick={() => navigator.clipboard.writeText(agentPrompt).then(() => setStatus("Prompt agent disalin — tinggal tempel ke Claude Code / Cursor"))}
+                      className="pf-btn w-full text-xs"
+                    >
+                      📋 Copy Prompt Agent
+                    </button>
+                    <button
+                      onClick={async () => {
+                        const a = document.createElement("a");
+                        a.href = `/api/projects/${slug}/agent-prompt?mode=raw&embed=0&prd_file=${encodeURIComponent("docs/prd-" + slug + ".md")}`;
+                        a.download = "";
+                        a.click();
+                      }}
+                      className="pf-btn w-full text-xs"
+                    >
+                      ⬇ Download .txt
+                    </button>
+                    <details>
+                      <summary className="text-xs text-[color:var(--muted)] cursor-pointer select-none">Preview</summary>
+                      <pre className="mt-2 max-h-64 overflow-auto text-[11px] leading-relaxed whitespace-pre-wrap break-words rounded-lg p-2" style={{ background: "var(--surface-2)" }}>
+                        {agentPrompt.slice(0, 4000)}{agentPrompt.length > 4000 ? "\n… (potong — copy untuk versi penuh)" : ""}
+                      </pre>
+                    </details>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* klarifikasi — ringkasan + tombol buka modal */}            <div className="pf-card p-4">
               <h2 className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)] mb-3">Klarifikasi</h2>
               {clarifications.length === 0 ? (
                 <p className="text-xs text-[color:var(--muted)]">

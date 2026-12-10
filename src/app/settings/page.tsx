@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 export default function SettingsPage() {
@@ -9,6 +9,15 @@ export default function SettingsPage() {
   const [apiKey, setApiKey] = useState("");
   const [apiKeySet, setApiKeySet] = useState(false);
   const [model, setModel] = useState("");
+  const [modelList, setModelList] = useState<string[]>([]);
+  const [otherModels, setOtherModels] = useState<string[]>([]);
+  const [showAllModels, setShowAllModels] = useState(false);
+  const [modelListErr, setModelListErr] = useState("");
+  const [modelOpen, setModelOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState("");
+  const modelWrapRef = useRef<HTMLDivElement | null>(null);
+  const [effort, setEffort] = useState("");
+  const [maxTokens, setMaxTokens] = useState<string>("179200");
   const [defaultLang, setDefaultLang] = useState("id");
   const [override, setOverride] = useState("");
   const [msg, setMsg] = useState("");
@@ -22,10 +31,36 @@ export default function SettingsPage() {
       setBaseUrl(s.base_url ?? "");
       setApiKeySet(s.api_key_set);
       setModel(s.model);
+      setEffort(s.reasoning_effort ?? "");
+      setMaxTokens(s.max_tokens ? String(s.max_tokens) : "179200");
       setDefaultLang(s.default_output_language);
       setOverride(s.master_prompt_override ?? "");
+      if (s.api_key_set) loadModelList();
     });
   }, []);
+
+
+  function loadModelList(openAfter = false) {
+    setModelListErr("");
+    // refresh=1: muat ulang dari gateway tanpa menunggu cache 5 menit kadaluarsa
+    fetch("/api/llm-models?refresh=1").then((r) => r.json()).then((d) => {
+      if (d.models?.length || d.others?.length) {
+        setModelList(d.models ?? []);
+        setOtherModels(d.others ?? []);
+        if (openAfter) setModelOpen(true);
+      } else setModelListErr(d.error ?? "Daftar model kosong");
+    }).catch(() => setModelListErr("Gagal mengambil daftar model"));
+  }
+
+  // tutup dropdown model saat klik di luar
+  useEffect(() => {
+    if (!modelOpen) return;
+    function onClick(e: MouseEvent) {
+      if (modelWrapRef.current && !modelWrapRef.current.contains(e.target as Node)) setModelOpen(false);
+    }
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
+  }, [modelOpen]);
 
   function flash(text: string, ok: boolean) {
     setMsg(text);
@@ -42,6 +77,8 @@ export default function SettingsPage() {
         base_url: baseUrl,
         api_key: apiKey || undefined,
         model,
+        reasoning_effort: effort,
+        max_tokens: maxTokens === "" ? "" : maxTokens,
         default_output_language: defaultLang,
         master_prompt_override: override,
       }),
@@ -50,6 +87,12 @@ export default function SettingsPage() {
     if (res.ok) {
       flash("Tersimpan — berlaku untuk generate berikutnya.", true);
       setApiKey("");
+      // beri tahu halaman lain (mis. project page) agar badge konfigurasi ikut terupdate live
+      try {
+        const ch = new BroadcastChannel("pf-settings");
+        ch.postMessage({ changed: Date.now() });
+        ch.close();
+      } catch {}
     } else flash("Gagal menyimpan.", false);
   }
 
@@ -116,7 +159,109 @@ export default function SettingsPage() {
 
             <div>
               <label className="pf-label">Model default</label>
-              <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="cmd/deepseek/deepseek-v4.1-flash" className="pf-input font-mono" />
+              <div ref={modelWrapRef} className="relative flex gap-2">
+                <input
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  onFocus={() => { if (modelList.length && !modelOpen) setModelOpen(true); }}
+                  placeholder="cmd/deepseek/deepseek-v4.1-flash"
+                  className="pf-input font-mono"
+                  autoComplete="off"
+                />
+                <button
+                  type="button"
+                  onClick={() => setModelOpen((o) => !o)}
+                  className="pf-btn text-xs whitespace-nowrap"
+                  title={modelList.length ? "Buka daftar model subscription dari gateway" : "Muat daftar model dari gateway"}
+                >
+                  ▼ {modelList.length ? `${modelList.length} model subs` : "Muat list"}
+                </button>
+                {modelOpen && (
+                  <div className="absolute left-0 right-0 top-full z-50 mt-1.5 rounded-lg border p-2 shadow-xl" style={{ background: "var(--surface-2)", borderColor: "var(--border)", maxHeight: "22rem" }}>
+                    <input
+                      value={modelQuery}
+                      onChange={(e) => setModelQuery(e.target.value)}
+                      placeholder="Cari model… (mis. deepseek, glm, kimi)"
+                      className="pf-input text-xs mb-2"
+                      autoFocus
+                    />
+                    {modelListErr ? (
+                      <p className="pf-hint text-[color:var(--amber)]">{modelListErr}</p>
+                    ) : modelList.length === 0 ? (
+                      <p className="pf-hint">Daftar belum dimuat — klik tombol ▼ Muat list.</p>
+                    ) : (
+                      (() => {
+                        const q = modelQuery.trim().toLowerCase();
+                        const pool = showAllModels ? [...modelList, ...otherModels] : modelList;
+                        const filtered = q ? pool.filter((m) => m.toLowerCase().includes(q)) : pool;
+                        const shown = filtered.slice(0, 300);
+                        return (
+                          <>
+                            <label className="flex items-center gap-1.5 px-1 pb-1.5 text-[11px] cursor-pointer select-none" style={{ color: "var(--muted)" }}>
+                              <input
+                                type="checkbox"
+                                checked={showAllModels}
+                                onChange={(e) => setShowAllModels(e.target.checked)}
+                                className="accent-[color:var(--accent)]"
+                              />
+                              Tampilkan semua model ({(modelList.length + otherModels.length).toLocaleString("id-ID")}) — termasuk provider non-subscription
+                            </label>
+                            <div className="overflow-y-auto" style={{ maxHeight: "17rem" }}>
+                              {shown.map((m) => (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  onClick={() => { setModel(m); setModelOpen(false); setModelQuery(""); }}
+                                  className={`block w-full text-left px-2 py-1.5 text-xs font-mono rounded hover:bg-[rgba(99,102,241,0.15)] ${m === model ? "bg-[rgba(99,102,241,0.2)]" : ""}`}
+                                >
+                                  {m}
+                                </button>
+                              ))}
+                              {filtered.length > 300 && (
+                                <p className="pf-hint px-2 py-1">{filtered.length - 300} model lain disembunyikan — persempit pencarian.</p>
+                              )}
+                              {filtered.length === 0 && <p className="pf-hint px-2 py-1">Tidak ada yang cocok — ketik manual di field.</p>}
+                            </div>
+                          </>
+                        );
+                      })()
+                    )}
+                  </div>
+                )}
+              </div>
+              {modelListErr && <p className="pf-hint mt-1.5 text-[color:var(--amber)]">{modelListErr} — ketik manual tetap bisa.</p>}
+            </div>
+
+            <div>
+              <label className="pf-label">Reasoning Effort</label>
+              <div className="pf-seg">
+                <button type="button" className={effort === "" ? "on" : ""} onClick={() => setEffort("")}>Default</button>
+                <button type="button" className={effort === "low" ? "on" : ""} onClick={() => setEffort("low")}>Low</button>
+                <button type="button" className={effort === "medium" ? "on" : ""} onClick={() => setEffort("medium")}>Medium</button>
+                <button type="button" className={effort === "high" ? "on" : ""} onClick={() => setEffort("high")}>High</button>
+              </div>
+              <p className="pf-hint mt-1.5">Kontrol budget &quot;thinking&quot; model reasoning — dikirim sebagai reasoning_effort ke gateway. Default = keputusan model sendiri; Low paling hemat token, High paling teliti. Gateway yang tidak mendukung parameter ini akan mengabaikannya.</p>
+            </div>
+
+            <div>
+              <label className="pf-label">Max token respons</label>
+              <div className="flex gap-2 items-center">
+                <input
+                  type="number"
+                  min={1024}
+                  max={200000}
+                  step={1000}
+                  value={maxTokens}
+                  onChange={(e) => setMaxTokens(e.target.value)}
+                  placeholder="179200"
+                  className="pf-input font-mono"
+                  style={{ maxWidth: "12rem" }}
+                />
+                <button type="button" onClick={() => setMaxTokens("")} className="pf-btn text-xs whitespace-nowrap" title="Kembalikan ke default 179200">
+                  ↺ Default
+                </button>
+              </div>
+              <p className="pf-hint mt-1.5">Batas panjang respons streaming generate/revise/translate (1024–200000; kosong = default 179200 = 175k biner). Berlaku di generate berikutnya — termasuk auto-continue.</p>
             </div>
 
             <div>

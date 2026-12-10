@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
-import { getLlmConfig } from "@/lib/llm";
+import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { saveVersion, latestVersion, translatePrompt } from "@/lib/generator";
 
 export const maxDuration = 600;
@@ -32,8 +32,9 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
     body: JSON.stringify({
       model: cfg.model,
+      ...reasoningField(cfg),
       stream: true,
-      max_tokens: 65536,
+      max_tokens: cfg.maxTokens,
       messages: [
         { role: "system", content: translatePrompt() },
         {
@@ -55,6 +56,10 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
       let content = "";
       let usage: { prompt_tokens?: number; completion_tokens?: number } | undefined;
       try {
+        // info konfigurasi efektif ke UI
+        controller.enqueue(
+          encoder.encode(`data: ${JSON.stringify({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: cfg.maxTokens })}\n\n`)
+        );
         const pump = async (up: Response) => {
           const dec = new TextDecoder();
           let buf = "";
@@ -96,8 +101,9 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
             headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
             body: JSON.stringify({
               model: cfg.model,
+              ...reasoningField(cfg),
               stream: true,
-              max_tokens: 65536,
+              max_tokens: cfg.maxTokens,
               messages: [
                 { role: "system", content: translatePrompt() },
                 { role: "user", content: `Terjemahkan PRD berikut ke ${target === "en" ? "Bahasa Inggris" : "Bahasa Indonesia"}:\n\n${src.contentMd}` },

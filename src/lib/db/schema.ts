@@ -6,7 +6,7 @@ export const projects = sqliteTable("projects", {
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   ideaRaw: text("idea_raw").notNull(),
-  meta: text("meta", { mode: "json" }).$type<{ targetUser?: string; platform?: string; notes?: string }>().default({}),
+  meta: text("meta", { mode: "json" }).$type<{ targetUser?: string; platform?: string; notes?: string; contractNote?: string; kind?: "new" | "change" }>().default({}),
   outputLanguage: text("output_language").notNull().default("id"), // id | en
   status: text("status").notNull().default("ide"), // ide | klarifikasi | draft | final
   sourceProjectId: text("source_project_id"),
@@ -15,6 +15,9 @@ export const projects = sqliteTable("projects", {
   } | null>(),
   exportCountPaste: integer("export_count_paste").notNull().default(0),
   exportCountCommit: integer("export_count_commit").notNull().default(0),
+  designMd: text("design_md"), // DESIGN.md per proyek — token & aturan anti-slop, disusun LLM
+  designMdModel: text("design_md_model"),
+  designMdAt: integer("design_md_at"),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
   updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
 });
@@ -60,6 +63,8 @@ export const settings = sqliteTable("settings", {
   baseUrl: text("base_url"),
   apiKeyEncrypted: text("api_key_encrypted"),
   model: text("model").notNull().default("cmd/deepseek/deepseek-v4.1-flash"),
+  reasoningEffort: text("reasoning_effort").notNull().default(""), // "" = default model | low | medium | high
+  maxTokens: integer("max_tokens"), // null = default 179200 (175k biner); batas token respons streaming
   defaultOutputLanguage: text("default_output_language").notNull().default("id"),
   masterPromptOverride: text("master_prompt_override"),
   updatedAt: integer("updated_at").notNull().default(sql`(0)`),

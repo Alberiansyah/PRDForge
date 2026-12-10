@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "predev": "node scripts/setup.mjs",
     "dev": "next dev",
+    "prestart": "node scripts/setup.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "next lint"

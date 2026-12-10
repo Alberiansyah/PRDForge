@@ -47,7 +47,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
-  const idea = String(body.idea_raw ?? "").trim();
+  const prdMd = String(body.prd_md ?? "");
+  const idea = String(body.idea_raw ?? "").trim() || (prdMd.trim() ? "PRD diimport langsung dari file (proyek sumber/referensi — jangan digenerate ulang)." : "");
   if (idea.length < 20) {
     return NextResponse.json({ error: "Ide minimal 20 karakter" }, { status: 400 });
   }
@@ -65,5 +66,17 @@ export async function POST(req: NextRequest) {
     })
     .run();
   const row = db.select().from(projects).where(eq(projects.id, id)).get();
+  // import PRD markdown: simpan langsung sebagai versi pertama (proyek sumber, tanpa generate)
+  if (prdMd.trim()) {
+    const { saveVersion } = await import("@/lib/generator");
+    await saveVersion({
+      projectId: id,
+      contentMd: prdMd,
+      language: body.output_language === "en" ? "en" : "id",
+      trigger: "import",
+      model: null,
+    });
+    db.update(projects).set({ status: "draft", updatedAt: Date.now() }).where(eq(projects.id, id)).run();
+  }
   return NextResponse.json({ id, slug, name: row?.name, status: row?.status }, { status: 201 });
 }

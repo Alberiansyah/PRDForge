@@ -6,7 +6,8 @@ export type CheckKey =
   | "no_empty_sections"
   | "questions_max5"
   | "opinion_words"
-  | "source_leakage";
+  | "source_leakage"
+  | "change_checks";
 
 export interface Check {
   key: CheckKey;
@@ -19,7 +20,7 @@ const OPINION_WORDS_EN = ["easy", "fast", "user-friendly", "simple", "optimal", 
 
 /** Parse PRD jadi section: heading (dengan nomor) -> isi. Mengenali heading ID dan EN. */
 export function parseSections(md: string): { heading: string; body: string; line: number }[] {
-  const lines = md.split("\n");
+  const lines = md.split(/\r?\n/);
   const out: { heading: string; body: string; line: number }[] = [];
   let cur: { heading: string; body: string[]; line: number } | null = null;
   for (let i = 0; i < lines.length; i++) {
@@ -33,6 +34,34 @@ export function parseSections(md: string): { heading: string; body: string; line
   }
   if (cur) out.push({ heading: cur.heading, body: cur.body.join("\n").trim(), line: cur.line });
   return out;
+}
+
+/** Validasi PRD PERUBAHAN — struktur ringkas 9 section, bukan PRD produk penuh. */
+export function validateChangePrd(md: string, lang: string, sourceProjectName?: string | null): Check[] {
+  const id = lang !== "en";
+  const checks: Check[] = [];
+  const sections = parseSections(md);
+  const wanted = id
+    ? ["Ringkasan Perubahan", "Perilaku Saat Ini", "Tujuan", "Non-Goals", "Wajib Tidak Berubah", "User Stories", "Edge Cases", "Review Flags", "Pertanyaan Terbuka"]
+    : ["Change Summary", "Current Behaviour", "Goals", "Non-Goals", "Must Not Change", "User Stories", "Edge Cases", "Review Flags", "Open Questions"];
+  const missing = wanted.filter((w) => !sections.find((s) => s.heading.toLowerCase().includes(w.toLowerCase())));
+  checks.push({ key: "change_checks", status: missing.length ? "fail" : "pass", detail: { missing, found: sections.length } });
+
+  // acceptance criteria Given/When/Then checkable (boleh plain atau bold: "1. Given", "- **Given**")
+  const gwt = (md.match(/(^|\n)\s*(?:\d+[.)]\s*|[-*]\s*)?(?:\*\*)?(?:Given|Diberikan)(?:\*\*)?/gi) ?? []).length;
+  checks.push({ key: "criteria_present", status: gwt >= 1 ? "pass" : "fail", detail: { count: gwt, format: "given-when-then" } });
+
+  // review flags ada
+  const flags = (md.match(/Safe|Aman|Needs review|Perlu review|Blocked|Terblokir/gi) ?? []).length;
+  checks.push({ key: "no_empty_sections", status: flags >= 1 ? "pass" : "warning", detail: { flags, note: id ? "klasifikasi review" : "review classification" } });
+
+  // kebocoran nama sumber (untuk module di aplikasi induk, menyebut induk itu wajar — warning saja)
+  if (sourceProjectName) {
+    const leak = md.includes(sourceProjectName);
+    checks.push({ key: "source_leakage", status: leak ? "warning" : "pass", detail: { source: sourceProjectName, leaked: leak } });
+  }
+
+  return checks;
 }
 
 function findSection(md: string, name: string) {

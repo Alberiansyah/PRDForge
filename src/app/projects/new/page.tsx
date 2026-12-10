@@ -19,7 +19,10 @@ const AUDIENCES = [
 ];
 
 export default function NewProject() {
+  const [mode, setMode] = useState<"ide" | "import">("ide");
   const [idea, setIdea] = useState("");
+  const [importMd, setImportMd] = useState("");
+  const [importName, setImportName] = useState("");
   const [name, setName] = useState("");
   const [lang, setLang] = useState("id");
   const [platform, setPlatform] = useState(""); // "" = biarkan AI memutuskan
@@ -41,6 +44,27 @@ export default function NewProject() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    if (mode === "import") {
+      if (!importMd.trim()) {
+        setError("Tempel isi PRD markdown, atau pilih file .md dulu.");
+        return;
+      }
+      setBusy(true);
+      const res = await fetch("/api/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prd_md: importMd,
+          name: importName || name || "PRD diimport",
+          output_language: lang,
+        }),
+      });
+      setBusy(false);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) router.push(`/projects/${data.slug}`);
+      else setError(data.error ?? "Gagal mengimport PRD");
+      return;
+    }
     if (idea.trim().length < 20) {
       setError("Ide minimal 20 karakter — jelaskan masalah yang mau diselesaikan, untuk siapa, dan perilaku utamanya.");
       return;
@@ -71,9 +95,55 @@ export default function NewProject() {
       <div className="max-w-2xl mx-auto p-6">
         <button onClick={() => router.back()} className="pf-btn-ghost pf-btn mb-4 -ml-2 text-xs">← Kembali</button>
         <h1 className="text-xl font-bold mb-1">Proyek Baru</h1>
+        <div className="pf-seg mb-2">
+          <button type="button" className={mode === "ide" ? "on" : ""} onClick={() => setMode("ide")}>✦ Ide baru</button>
+          <button type="button" className={mode === "import" ? "on" : ""} onClick={() => setMode("import")}>⬆ Import PRD</button>
+        </div>
         <p className="text-sm text-[color:var(--muted)] mb-6">
-          Satu input wajib: idenya. Sisanya opsional — membantu AI kalau kamu sudah tahu, dibiarkan kosong juga tidak apa-apa.
+          {mode === "ide"
+            ? "Satu input wajib: idenya. Sisanya opsional — membantu AI kalau kamu sudah tahu, dibiarkan kosong juga tidak apa-apa."
+            : "Buat proyek sumber dari PRD yang sudah ada (mis. PRD aplikasi induk seperti KitForge) — nanti jadi sumber Clone untuk ide-ide berikutnya. Tanpa generate, markdown dipakai apa adanya."}
         </p>
+        {mode === "import" ? (
+          <div className="pf-card pf-panel space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="pf-label">Nama proyek sumber</label>
+                <input value={importName} onChange={(e) => setImportName(e.target.value)} placeholder="mis. KitForge (aplikasi induk)" className="pf-input" />
+              </div>
+              <div>
+                <label className="pf-label">File .md (opsional)</label>
+                <input
+                  type="file"
+                  accept=".md,.markdown,.txt"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      setImportMd(await f.text());
+                      if (!importName) setImportName(f.name.replace(/\.(md|markdown|txt)$/i, ""));
+                    }
+                  }}
+                  className="pf-input"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="pf-label">Isi PRD markdown <span className="text-[color:var(--accent)]">*</span></label>
+              <textarea
+                value={importMd}
+                onChange={(e) => setImportMd(e.target.value)}
+                rows={14}
+                placeholder="Tempel isi PRD di sini, atau pilih file di atas…"
+                className="pf-input font-mono text-xs"
+              />
+              <p className="pf-hint mt-1.5">{importMd.trim().length.toLocaleString("id-ID")} karakter — PRD disimpan langsung sebagai versi 1, validasi jalan otomatis.</p>
+            </div>
+            {error && <p className="text-sm text-[color:var(--red)]">{error}</p>}
+            <button type="button" onClick={submit} disabled={busy} className="pf-btn pf-btn-primary">
+              {busy ? "Mengimport…" : "Import PRD →"}
+            </button>
+          </div>
+        ) : (
         <form onSubmit={submit} className="space-y-5">
           {/* ide */}
           <div className="pf-card pf-panel">
@@ -191,6 +261,7 @@ export default function NewProject() {
             </button>
           </div>
         </form>
+        )}
       </div>
     </main>
   );
