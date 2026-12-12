@@ -4,22 +4,59 @@ import { clarifications, projects } from "@/lib/db/schema";
 import { uuid } from "@/lib/crypto";
 import { eq } from "drizzle-orm";
 import { getLlmConfig, llmComplete } from "@/lib/llm";
-import { clarifyPrompt } from "@/lib/prompts";
+import { clarifyPrompt, normalizeKind } from "@/lib/prompts";
 import { normalizeQ } from "@/lib/normalize";
+import { latestVersion } from "@/lib/generator";
 
 export async function POST(_req: NextRequest, ctx: { params: { slug: string } }) {
   const project = db.select().from(projects).where(eq(projects.slug, ctx.params.slug)).get();
   if (!project) return NextResponse.json({ error: "Proyek tidak ditemukan" }, { status: 404 });
 
-  // hapus klarifikasi lama (regenerasi)
   db.delete(clarifications).where(eq(clarifications.projectId, project.id)).run();
+
+  const kind = normalizeKind(project.meta?.kind);
+  const metaParts: string[] = [];
+  if (project.meta?.targetUser) metaParts.push(`Target pengguna: ${project.meta.targetUser}`);
+  if (project.meta?.platform) metaParts.push(`Platform: ${project.meta.platform}`);
+  if (project.meta?.designPreset && project.meta.designPreset !== "auto") metaParts.push(`Arah visual UI: ${project.meta.designPreset}`);
+
+  let parentHint = "";
+  let contractNote = project.meta?.contractNote?.trim() ?? "";
+  if (project.sourceProjectId) {
+    const srcProj = db.select().from(projects).where(eq(projects.id, project.sourceProjectId)).get();
+    if (srcProj) {
+      if (!contractNote && srcProj.meta?.contractNote) contractNote = srcProj.meta.contractNote.trim();
+      if (kind !== "new") {
+        const srcPrd = await latestVersion(srcProj.id);
+        if (srcPrd) {
+          parentHint = `\n\nKonteks PRD produk induk (${srcProj.name}):\n${srcPrd.contentMd.slice(0, 8000)}`;
+        }
+        if (srcProj.designMd?.trim()) {
+          parentHint += `\n\nProduk induk sudah memiliki DESIGN.md (konsistensi UI harus dijaga).`;
+        }
+      }
+    }
+  }
+  if (contractNote) {
+    parentHint += `\n\nRingkasan kontrak repo:\n${contractNote.slice(0, 4000)}`;
+  }
+  let repoCtx = project.repoContextMd?.trim() ?? "";
+  if (!repoCtx && project.sourceProjectId) {
+    const srcProj2 = db.select().from(projects).where(eq(projects.id, project.sourceProjectId)).get();
+    if (srcProj2?.repoContextMd) repoCtx = srcProj2.repoContextMd.trim();
+  }
+  if (repoCtx) {
+    parentHint += `\n\nKonteks repo aktual (hasil recon — kondisi sistem sebenarnya saat ini; gunakan untuk menanyakan hal yang memang berdampak, jangan tanya yang sudah terjawab di sini):\n${repoCtx.slice(0, 12000)}`;
+  }
+
+  const userPrompt = `${kind === "new" ? "Ide produk" : kind === "feature" ? "Fitur / modul baru pada produk existing" : "Perubahan yang diinginkan"}:\n\n${project.ideaRaw}${metaParts.length ? `\n\n${metaParts.join("\n")}` : ""}${parentHint}\n\nHasilkan 5 pertanyaan klarifikasi sebagai array JSON.`;
 
   const cfg = getLlmConfig();
   const raw = await llmComplete(
     cfg,
-    clarifyPrompt(project.outputLanguage),
-    `Ide produk:\n\n${project.ideaRaw}\n\nHasilkan 5 pertanyaan klarifikasi sebagai array JSON.`,
-    2048
+    clarifyPrompt(project.outputLanguage, kind),
+    userPrompt,
+    Math.min(cfg.maxTokens, 4096)
   );
   const start = raw.indexOf("[");
   const end = raw.lastIndexOf("]");

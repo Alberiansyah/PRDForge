@@ -39,6 +39,8 @@ export async function GET(req: NextRequest) {
       updated_at: r.updatedAt,
       idea_snippet: r.ideaRaw.slice(0, 140),
       source_project_id: r.sourceProjectId,
+      kind: (r.meta?.kind === "change" || r.meta?.kind === "feature" ? r.meta.kind : "new") as "new" | "feature" | "change",
+      has_design_md: Boolean(r.designMd),
       export_count_paste: r.exportCountPaste,
       export_count_commit: r.exportCountCommit,
     })),

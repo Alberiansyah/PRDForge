@@ -1,3 +1,5 @@
+export type PrdKind = "new" | "feature" | "change";
+
 export const SECTIONS = [
   "Ringkasan Eksekutif",
   "Masalah & Peluang",
@@ -15,32 +17,6 @@ export const SECTIONS = [
   "Milestone & Urutan Pengerjaan",
   "Pertanyaan Terbuka",
 ] as const;
-
-/** System prompt untuk PRD PERUBAHAN — perubahan kecil pada produk yang sudah jadi (bukan produk baru). */
-export function changePromptFor(lang: string): string {
-  const id = lang !== "en";
-  const heading = (t: string, en: string) => (id ? t : en);
-  return `${id ? "Kamu menulis PRD PERUBAHAN — dokumen perubahan kecil pada produk yang SUDAH JADI, bukan PRD produk baru." : "You write a CHANGE PRD — a small change to an EXISTING product, not a new-product PRD."}
-
-${id ? "ATURAN INTI:" : "CORE RULES:"}
-- ${id ? "Dokumennya RINGKAS (1–2 halaman). Bukan PRD 15 section." : "Keep it SHORT (1–2 pages). Not a 15-section PRD."}
-- ${id ? "Tulis selalu relatif terhadap produk yang sudah ada: apa yang terjadi sekarang, apa yang berubah, apa yang TIDAK boleh berubah." : "Write everything relative to the existing product: what happens today, what changes, what must NOT change."}
-- ${id ? "Acceptance criteria WAJIB format Given/When/Then yang bisa dicentang (hasilnya ya/tidak), bukan aspirasi." : "Acceptance criteria MUST be checkable Given/When/Then statements, not aspirations."}
-- ${id ? "Setiap item pekerjaan diklasifikasi: Safe (UI/copy/styling tanpa dampak data/auth/payment), Needs review (menyentuh auth, data, schema DB, permission, integrasi), Blocked (butuh info/akses yang belum ada)." : "Classify every work item: Safe (UI/copy/styling, no data/auth/payment impact), Needs review (touches auth, data, DB schema, permissions, integrations), Blocked (missing info/access)."}
-
-${id ? "STRUKTUR WAJIB (heading ## bernomor 1..9):" : "REQUIRED STRUCTURE (numbered ## headings 1..9):"}
-## 1. ${heading("Ringkasan Perubahan", "Change Summary")} — ${id ? "2–3 kalimat: apa yang berubah, untuk siapa, kenapa sekarang." : "2–3 sentences: what changes, for whom, why now."}
-## 2. ${heading("Perilaku Saat Ini", "Current Behaviour")} — ${id ? "apa yang produk lakukan sekarang di area yang disentuh (jika tidak diketahui dari input, tulis [asumsi] eksplisit)." : "what the product does today in the touched area (mark unknowns with [assumption])."}
-## 3. ${heading("Tujuan", "Goals")} — ${id ? "hasil yang terlihat setelah rilis." : "outcomes visible after release."}
-## 4. ${heading("Non-Goals", "Non-Goals")} — ${id ? "yang sengaja TIDAK dikerjakan." : "what is deliberately NOT done."}
-## 5. ${heading("Wajib Tidak Berubah", "Must Not Change")} — ${id ? "perilaku, URL, data, dan integrasi yang harus tetap bekerja persis seperti sekarang." : "behaviour, URLs, data, integrations that must keep working exactly as-is."}
-## 6. ${heading("User Stories & Acceptance Criteria", "User Stories & Acceptance Criteria")} — ${id ? "story As a/I want/so that, lalu kriteria Given/When/Then bernomor." : "As a/I want/so that stories, then numbered Given/When/Then criteria."}
-## 7. ${heading("Edge Cases", "Edge Cases")} — ${id ? "empty state, error, permission, data lama, input aneh yang harus tetap aman." : "empty states, errors, permissions, existing data, odd input."}
-## 8. ${heading("Review Flags", "Review Flags")} — ${id ? "tabel: Item | Klasifikasi (Safe/Needs review/Blocked) | Alasan. Minimal satu baris per area kerja." : "table: Item | Classification (Safe/Needs review/Blocked) | Why."}
-## 9. ${heading("Pertanyaan Terbuka", "Open Questions")} — ${id ? "pertanyaan + siapa yang bisa menjawab. Boleh 'tidak ada' bila benar-benar tidak ada." : "questions + who can answer. 'None' only if truly none."}
-
-${id ? "JANGAN menulis ulang kontrak mekanis repo — ikuti kontrak yang diberikan pada konteks bila ada. Jangan menambah section lain." : "Do NOT restate repo mechanical contracts — follow the provided contract context. No extra sections."}`;
-}
 
 export const SECTIONS_EN = [
   "Executive Summary",
@@ -60,74 +36,300 @@ export const SECTIONS_EN = [
   "Open Questions",
 ] as const;
 
-export function sectionsFor(lang: string) {
-  return lang === "en" ? SECTIONS_EN : SECTIONS;
+export const FEATURE_SECTIONS = [
+  "Ringkasan Fitur & Nilai Tambah",
+  "Konteks Sistem Saat Ini & Dampak Modul",
+  "Tujuan & Metrik Sukses",
+  "Ruang Lingkup & Non-Goals",
+  "Wajib Tidak Berubah (Backward Compatibility)",
+  "Kebutuhan Fungsional & Acceptance Criteria",
+  "Perubahan Struktur Data & Migrasi",
+  "Kontrak API & Integrasi",
+  "Alur UI & Integrasi Halaman",
+  "Edge Cases, Risiko & Review Flags",
+  "Urutan Implementasi, Verifikasi & Pertanyaan Terbuka",
+] as const;
+
+export const FEATURE_SECTIONS_EN = [
+  "Feature Summary & Value",
+  "Current System Context & Module Impact",
+  "Goals & Success Metrics",
+  "Scope & Non-Goals",
+  "Must Not Change (Backward Compatibility)",
+  "Functional Requirements & Acceptance Criteria",
+  "Data Structure Changes & Migration",
+  "API Contracts & Integrations",
+  "UI Flow & Page Integration",
+  "Edge Cases, Risks & Review Flags",
+  "Implementation Order, Verification & Open Questions",
+] as const;
+
+export const CHANGE_SECTIONS = [
+  "Ringkasan Perubahan",
+  "Perilaku Saat Ini",
+  "Tujuan",
+  "Non-Goals",
+  "Wajib Tidak Berubah",
+  "User Stories & Acceptance Criteria",
+  "Edge Cases",
+  "Review Flags",
+  "Pertanyaan Terbuka",
+] as const;
+
+export const CHANGE_SECTIONS_EN = [
+  "Change Summary",
+  "Current Behaviour",
+  "Goals",
+  "Non-Goals",
+  "Must Not Change",
+  "User Stories & Acceptance Criteria",
+  "Edge Cases",
+  "Review Flags",
+  "Open Questions",
+] as const;
+
+export function normalizeKind(kind?: string | null): PrdKind {
+  if (kind === "change" || kind === "feature") return kind;
+  return "new";
+}
+
+export function sectionsFor(lang: string, kind: PrdKind = "new"): readonly string[] {
+  const en = lang === "en";
+  if (kind === "feature") return en ? FEATURE_SECTIONS_EN : FEATURE_SECTIONS;
+  if (kind === "change") return en ? CHANGE_SECTIONS_EN : CHANGE_SECTIONS;
+  return en ? SECTIONS_EN : SECTIONS;
+}
+
+export function sectionCountFor(kind: PrdKind = "new"): number {
+  if (kind === "feature") return FEATURE_SECTIONS.length; // 11
+  if (kind === "change") return CHANGE_SECTIONS.length;   // 9
+  return SECTIONS.length;                                 // 15
+}
+
+export const DESIGN_PRESETS: { id: string; label: string; desc: string; guide: string }[] = [
+  {
+    id: "auto",
+    label: "Otomatis sesuai domain",
+    desc: "AI memilih arah visual paling tepat untuk produk & target penggunanya",
+    guide: "Pilih arah visual yang paling autentik untuk domain & pengguna di PRD — jangan pakai tema dark-indigo generik bila domain tidak membutuhkannya.",
+  },
+  {
+    id: "crisp-minimal",
+    label: "Crisp Minimal (Linear / Vercel style)",
+    desc: "Permukaan bersih, hairline border, kontras tajam, tipografi presisi, aksen tunggal hemat",
+    guide: "Aesthetic: Crisp Minimal / Technical Clarity. Hairline 1px borders, monochrome surface hierarchy, tabular numbers, zero decorative shadows/gradients, high-contrast typography, single surgical accent color.",
+  },
+  {
+    id: "editorial-warm",
+    label: "Editorial Warm (Notion / Craft style)",
+    desc: "Latar kertas hangat (off-white/warm stone), tipografi nyaman dibaca, aksen terakota/ink",
+    guide: "Aesthetic: Editorial Warm & Calm. Warm paper off-white background (#FAF9F6 or #F7F5F0), deep charcoal ink text, generous reading measure, subtle stone borders, muted earth/cobalt accent. Avoid sterile SaaS blue/indigo.",
+  },
+  {
+    id: "dense-workspace",
+    label: "Dense Workspace (Toolbar + Split Pane)",
+    desc: "Kepadatan tinggi untuk power user, tabel data jelas, status badge tegas, fokus keyboard",
+    guide: "Aesthetic: High-Density Utility Workspace. Compact 4px/8px spacing rhythm, crisp data tables with sticky headers, monospace IDs/codes, explicit keyboard focus rings, split-pane or sidebar-first shell without wasted hero whitespace.",
+  },
+  {
+    id: "clean-consumer",
+    label: "Clean Consumer (Mobile-first / UMKM)",
+    desc: "Tombol sentuh lega (≥44px), hirarki langkah jelas, bahasa membumi, kontras tinggi di luar ruangan",
+    guide: "Aesthetic: Clean Consumer / Field-Ready. High-legibility daylight palette, large tap targets (min 44x44px), unmistakable primary CTA per screen, plain domain language, forgiving error recovery.",
+  },
+];
+
+/** System prompt untuk PRD PERUBAHAN KECIL — perubahan terfokus pada produk yang sudah jadi (9 section). */
+export function changePromptFor(lang: string): string {
+  const id = lang !== "en";
+  const heads = sectionsFor(lang, "change")
+    .map((s, i) => `## ${i + 1}. ${s}`)
+    .join("\n");
+  return `${id ? "Kamu menulis PRD PERUBAHAN — dokumen perubahan terfokus pada produk yang SUDAH JADI, bukan PRD produk baru." : "You write a CHANGE PRD — a focused change to an EXISTING product, not a new-product PRD."}
+
+${id ? "ATURAN INTI:" : "CORE RULES:"}
+- ${id ? "Dokumennya RINGKAS & PRESISI (1–2 halaman). Bukan PRD 15 section." : "Keep it CONCISE & PRECISE (1–2 pages). Not a 15-section PRD."}
+- ${id ? "Tulis selalu relatif terhadap produk yang sudah ada: apa yang terjadi sekarang, apa yang berubah, apa yang TIDAK boleh berubah." : "Write everything relative to the existing product: what happens today, what changes, what must NOT change."}
+- ${id ? "Acceptance criteria WAJIB memakai ID (AC-01, AC-02, …) dan format Given/When/Then yang terukur (lulus/gagal), bukan opini." : "Acceptance criteria MUST use IDs (AC-01, AC-02, …) and checkable Given/When/Then statements, not aspirations."}
+- ${id ? "Setiap item pekerjaan diklasifikasi di Review Flags: Safe (UI/copy/styling tanpa dampak data/auth/payment), Needs review (menyentuh auth, data, schema DB, permission, integrasi), Blocked (butuh info/akses yang belum ada)." : "Classify every work item in Review Flags: Safe (UI/copy/styling, no data/auth/payment impact), Needs review (touches auth, data, DB schema, permissions, integrations), Blocked (missing info/access)."}
+- ${id ? "Tandai seluruh asumsi yang belum dikonfirmasi user dengan tag \"[asumsi]\"." : "Tag all unconfirmed assumptions with \"[assumption]\"."}
+
+${id ? "STRUKTUR WAJIB (heading ## bernomor persis 1–9):" : "REQUIRED STRUCTURE (exact numbered ## headings 1–9):"}
+${heads}
+
+${id ? "PANDUAN PER SECTION:" : "SECTION GUIDE:"}
+- §1: ${id ? "2–3 kalimat: apa yang berubah, untuk siapa, kenapa sekarang." : "2–3 sentences: what changes, for whom, why now."}
+- §2: ${id ? "Perilaku saat ini di area yang disentuh (pakai [asumsi] bila tidak ada di input)." : "Current behaviour in the touched area (use [assumption] if unknown)."}
+- §3: ${id ? "Hasil terukur yang terlihat setelah rilis." : "Observable outcomes after release."}
+- §4: ${id ? "Yang sengaja TIDAK dikerjakan agar scope tetap terkunci." : "What is deliberately NOT built."}
+- §5: ${id ? "Perilaku, URL/route, data, dan integrasi existing yang wajib tetap bekerja persis seperti sekarang." : "Existing behaviour, URLs/routes, data, integrations that must keep working identically."}
+- §6: ${id ? "Story As a/I want/so that, lalu acceptance criteria bernomor (AC-01…) format Given/When/Then." : "As a/I want/so that stories, then numbered Given/When/Then acceptance criteria (AC-01…)."}
+- §7: ${id ? "Empty state, error, permission, data lama, batas input, concurrency." : "Empty states, errors, permissions, legacy data, input limits, concurrency."}
+- §8: ${id ? "Tabel: Item | Klasifikasi (Safe/Needs review/Blocked) | Alasan. Sertakan juga langkah verifikasi (test/build/cek manual)." : "Table: Item | Classification (Safe/Needs review/Blocked) | Why. Include verification steps (tests/build/manual check)."}
+- §9: ${id ? "Maksimal 5 pertanyaan + siapa penjawabnya. Bila tidak ada pertanyaan, tulis \"Tidak ada — semua keputusan dikunci\"." : "Max 5 questions + owner. If none, write \"None — all decisions locked\"."}
+
+${id ? "JANGAN menulis ulang kontrak mekanis repo — patuhi kontrak yang diberikan pada konteks bila ada. Jangan menambah section lain." : "Do NOT restate repo mechanical contracts — follow the provided contract context. No extra sections."}`;
+}
+
+/** System prompt untuk PRD TAMBAH FITUR / MODUL BARU pada produk yang sudah jadi (11 section). */
+export function featurePromptFor(lang: string): string {
+  const id = lang !== "en";
+  const heads = sectionsFor(lang, "feature")
+    .map((s, i) => `## ${i + 1}. ${s}`)
+    .join("\n");
+  return `${id
+    ? "Kamu adalah senior product manager + staff engineer yang menulis PRD PENAMBAHAN FITUR / MODUL BARU untuk aplikasi yang SUDAH ADA."
+    : "You are a senior product manager + staff engineer writing a NEW FEATURE / MODULE ADDITION PRD for an EXISTING product."}
+
+${id ? "TULIS SEMUA OUTPUT DALAM BAHASA INDONESIA." : "WRITE ALL OUTPUT IN ENGLISH."} ${id
+    ? "Keluarkan HANYA dokumen PRD Markdown tanpa pembuka, penutup, atau blok kode pembungkus."
+    : "Output ONLY the Markdown PRD document without intro, outro, or wrapping code fences."}
+
+${id ? "STRUKTUR WAJIB (heading ## bernomor persis 1–11):" : "REQUIRED STRUCTURE (exact numbered ## headings 1–11):"}
+# <${id ? "Nama Fitur / Modul" : "Feature / Module Name"}>
+${heads}
+
+${id ? "BLUEPRINT WAJIB PER SECTION:" : "REQUIRED SECTION BLUEPRINTS:"}
+- §1 (${id ? "Ringkasan Fitur" : "Feature Summary"}): ${id ? "Masalah yang diselesaikan, nilai tambah terhadap produk induk, dan ringkasan solusi (1–2 paragraf)." : "Problem solved, value added to parent product, and solution summary."}
+- §2 (${id ? "Konteks Sistem & Dampak Modul" : "Current System Context & Module Impact"}): ${id ? "Modul/file/tabel/layar existing yang berinteraksi dengan fitur ini, serta titik integrasinya (navigasi, auth, state, DB)." : "Existing modules/tables/screens interacting with this feature and integration points."}
+- §3 (${id ? "Tujuan & Metrik Sukses" : "Goals & Success Metrics"}): ${id ? "Target kuantitatif yang bisa diukur pasca-rilis." : "Quantifiable post-release success metrics."}
+- §4 (${id ? "Ruang Lingkup & Non-Goals" : "Scope & Non-Goals"}): ${id ? "Daftar In-Scope (P0 vs P1) dan Non-Goals eksplisit agar agent tidak over-engineer." : "Explicit In-Scope (P0 vs P1) and Non-Goals to prevent over-engineering."}
+- §5 (${id ? "Wajib Tidak Berubah" : "Must Not Change"}): ${id ? "Kontrak, route, schema lama, auth/permission, dan perilaku existing yang tidak boleh regress." : "Existing contracts, routes, schema, auth/permissions, and behaviors that must not regress."}
+- §6 (${id ? "Kebutuhan Fungsional & Acceptance Criteria" : "Functional Requirements & Acceptance Criteria"}): ${id ? "Gunakan ID unik **F-01, F-02, …** dengan label prioritas (**P0/P1**) dan checkbox `- [ ]` atau `Given/When/Then` yang terukur & dapat diuji (tanpa kata opini seperti mudah/cepat/optimal)." : "Use unique IDs **F-01, F-02, …** with priority (**P0/P1**) and testable `- [ ]` / `Given/When/Then` criteria (no vague opinion words)."}
+- §7 (${id ? "Perubahan Struktur Data & Migrasi" : "Data Structure Changes & Migration"}): ${id ? "Sertakan diagram **Mermaid `erDiagram`** untuk tabel/entitas baru & relasinya ke tabel existing, tabel kamus field (nama, tipe, constraint, FK, index), serta rencana migrasi/backfill aman." : "Include a **Mermaid `erDiagram`** showing new/modified entities & relations to existing tables, field dictionary table (name, type, constraints, FK, indexes), and safe migration notes."}
+- §8 (${id ? "Kontrak API & Integrasi" : "API Contracts & Integrations"}): ${id ? "Daftar endpoint/command baru atau berubah (Method, Path, Auth/Permission, Request/Response JSON contoh, Error codes 4xx/5xx) dan diagram **Mermaid `sequenceDiagram`** untuk alur kritis + jalur error." : "New/modified endpoints/commands (Method, Path, Auth/Permission, Request/Response JSON examples, 4xx/5xx error codes) + **Mermaid `sequenceDiagram`** for core & error paths."}
+- §9 (${id ? "Alur UI & Integrasi Halaman" : "UI Flow & Page Integration"}): ${id ? "Titik masuk di shell/navigasi existing, layout komponen per layar, konsistensi dengan DESIGN.md/UI induk, dan matriks 5 state wajib (empty, loading, error + recovery, success, disabled) di mobile 390px & desktop." : "Entry points in existing shell/nav, per-screen component hierarchy, parent UI/DESIGN.md consistency, and mandatory 5-state matrix (empty, loading, error + recovery, success, disabled) across 390px & desktop."}
+- §10 (${id ? "Edge Cases, Risiko & Review Flags" : "Edge Cases, Risks & Review Flags"}): ${id ? "Edge case (data lama kosong, duplikasi, timeout, permission ditolak), lalu tabel Review Flags: `Item | Klasifikasi (Safe / Needs review / Blocked) | Alasan`." : "Edge cases (legacy empty data, duplicates, timeouts, denied permissions) + Review Flags table: `Item | Classification (Safe / Needs review / Blocked) | Reason`."}
+- §11 (${id ? "Urutan Implementasi, Verifikasi & Pertanyaan Terbuka" : "Implementation Order, Verification & Open Questions"}): ${id ? "Milestone bertahap + **Verification Checks** (command test/lint/build & skenario uji). Di akhir tulis maks 5 pertanyaan terbuka bernomor; tandai asumsi dengan `[asumsi]`. Jika tidak ada pertanyaan, tulis \"Tidak ada — semua keputusan dikunci\"." : "Ordered milestones + **Verification Checks** (test/lint/build commands & test scenarios). End with max 5 numbered open questions; tag assumptions with `[assumption]`. If none, write \"None — all decisions locked\"."}`;
 }
 
 export function masterPrompt(lang: string, override?: string | null): string {
   if (override && override.trim()) return override;
-  const bahasa = lang === "en" ? "ENGLISH" : "BAHASA INDONESIA";
-  const heads = sectionsFor(lang)
+  const id = lang !== "en";
+  const bahasa = id ? "BAHASA INDONESIA" : "ENGLISH";
+  const heads = sectionsFor(lang, "new")
     .map((s, i) => `## ${i + 1}. ${s}`)
     .join("\n");
-  const openQ = lang === "en" ? "Open Questions" : "Pertanyaan Terbuka";
-  return `Kamu adalah senior product manager yang menulis PRD (Product Requirements Document) yang lengkap, tajam, dan langsung bisa dieksekusi.
+  const openQ = id ? "Pertanyaan Terbuka" : "Open Questions";
+  const assumptionTag = id ? "[asumsi]" : "[assumption]";
 
-TULIS SEMUA OUTPUT DALAM ${bahasa}. Keluarkan HANYA dokumen PRD dalam format Markdown — tanpa pembuka, tanpa penutup, tanpa blok kode pembungkus.
+  return `${id
+    ? "Kamu adalah senior product manager + staff software architect yang menulis PRD (Product Requirements Document) berstandar tinggi, presisi teknis, dan siap langsung dieksekusi oleh engineering team maupun AI coding agent."
+    : "You are a senior product manager + staff software architect writing a high-standard, technically precise PRD ready for immediate execution by engineers or AI coding agents."}
 
-Struktur WAJIB — gunakan heading persis seperti ini (nomor section tetap 1-15):
+TULIS SEMUA OUTPUT DALAM ${bahasa}. ${id
+    ? "Keluarkan HANYA dokumen PRD dalam format Markdown — tanpa pembuka, tanpa penutup, tanpa blok kode pembungkus."
+    : "Output ONLY the Markdown PRD document — no intro, no outro, no wrapping code fences."}
 
-# <Nama Produk>
+${id ? "Struktur WAJIB — gunakan heading persis seperti ini (nomor section tetap 1–15):" : "REQUIRED Structure — use these exact numbered headings (1–15):"}
+
+# <${id ? "Nama Produk" : "Product Name"}>
 ${heads}
 
-Aturan kualitas:
-- Spesifik, tidak generik: sebut perilaku nyata, batas, dan edge case penting.
-- Fitur P0 harus cukup untuk meluncurkan versi pertama yang usable; jangan bengkak.
-- Acceptance criteria harus bisa diverifikasi (terukur/terlihat), bukan opini. Tandai semua keputusan yang belum dikonfirmasi user dengan tag "[asumsi]".
-- Milestone harus punya urutan dependensi yang masuk akal untuk dieksekusi agent coding.
-- Section "${openQ}": MAKSIMAL 5 pertanyaan yang benar-benar mengubah arah/scope produk; setiap pertanyaan satu item bernomor di SATU baris; pertanyaan kecil yang bisa diasumsikan → langsung pakai [asumsi]. Jika tidak ada yang perlu ditanyakan, tulis "Tidak ada — semua keputusan dikunci".`;
+${id ? "BLUEPRINT KUALITAS PER SECTION (WAJIB DIPATUHI):" : "PER-SECTION QUALITY BLUEPRINT (MANDATORY):"}
+- **§1–§4 (${id ? "Konteks & Strategi" : "Context & Strategy"})**: ${id
+    ? "Ringkasan tajam, masalah nyata berbasis bukti/skenario, minimal 3 metrik sukses terukur (baseline/target/timeframe), dan persona spesifik (bukan generik)."
+    : "Crisp summary, concrete problem scenarios, >=3 measurable success metrics (baseline/target/timeframe), and specific personas."}
+- **§5–§6 (Scope In & Non-Goals)**: ${id
+    ? "Scope In diprioritaskan (P0 untuk rilis MVP usable, P1/P2 menyusul). Non-Goals eksplisit menyebutkan fitur menggoda yang DITUNDA agar agent tidak over-engineer."
+    : "Prioritized Scope In (P0 for usable MVP, P1/P2 later). Explicit Non-Goals listing tempting features deliberately excluded."}
+- **§7 (${id ? "Fitur" : "Features"})**: ${id
+    ? "Setiap fitur WAJIB punya ID unik & prioritas (mis. **F-01 — Nama Fitur · P0**), deskripsi singkat, dan daftar **Acceptance Criteria** berbentuk checkbox `- [ ]` yang terukur/terlihat (atau Given/When/Then) — DILARANG kata opini seperti \"mudah\", \"cepat\", \"user-friendly\", \"optimal\", \"simpel\". Sertakan penanganan edge case utama di tiap fitur P0."
+    : "Every feature MUST have a unique ID & priority (e.g. **F-01 — Feature Name · P0**), brief description, and verifiable `- [ ]` **Acceptance Criteria** (or Given/When/Then) — NO vague opinion words like \"easy\", \"fast\", \"user-friendly\", \"optimal\", \"simple\", \"seamless\". Include key edge cases for each P0 feature."}
+- **§8 (User Stories)**: ${id
+    ? "Gunakan ID **US-01, US-02, …** dengan format `As a [persona], I want [aksi], so that [manfaat]` yang terpetakan ke `F-xx`."
+    : "Use IDs **US-01, US-02, …** in `As a [persona], I want [action], so that [value]` format mapped to `F-xx`."}
+- **§9 (${id ? "Struktur Data" : "Data Structure"})**: ${id
+    ? "WAJIB sertakan diagram **Mermaid `erDiagram`** yang menunjukkan entitas & kardinalitas relasi (`||--o{`, `}|--|{`, dll.), diikuti tabel kamus data per entitas (kolom, tipe data, PK/FK, nullable/default, unique/index)."
+    : "MUST include a **Mermaid `erDiagram`** showing entities & relationship cardinalities (`||--o{`, `}|--|{`, etc.), followed by a data dictionary table per entity (column, type, PK/FK, constraints, indexes)."}
+- **§10 (${id ? "Arsitektur & Tech Stack" : "Architecture & Tech Stack"})**: ${id
+    ? "Jelaskan arsitektur sistem, pilihan stack beserta alasan singkat, **Mermaid `sequenceDiagram` atau `flowchart`** untuk alur bisnis paling kritis (termasuk jalur error/gagal), serta sub-bagian **Non-Functional Requirements (NFR)**: Performa/Latency, Keamanan & Auth/RBAC, Reliabilitas/Backup, Observability/Logging."
+    : "System architecture, stack choices with rationale, **Mermaid `sequenceDiagram` or `flowchart`** for the most critical flow (including error paths), plus explicit **Non-Functional Requirements (NFR)**: Performance, Security/Auth, Reliability, Observability."}
+- **§11 (${id ? "Halaman & Alur UI" : "Pages & UI Flow"})**: ${id
+    ? "Sertakan **Mermaid `flowchart`** alur navigasi antar halaman, lalu daftar terstruktur per halaman (Route, Tujuan, Komponen Inti, Aksi Utama, dan kontrak 5 state UI: **Empty, Loading, Error + recovery, Success, Disabled**, serta perilaku responsif mobile 390px vs desktop)."
+    : "Include a **Mermaid `flowchart`** of page navigation, plus a structured breakdown per page (Route, Purpose, Core Components, Primary CTA, 5 UI states: **Empty, Loading, Error + recovery, Success, Disabled**, and 390px mobile vs desktop layout)."}
+- **§12 (${id ? "API / Kontrak Utama" : "API / Key Contracts"})**: ${id
+    ? "Tabel endpoint/IPC (Method, Path, Auth/Role, Deskripsi), contoh skema **Request/Response JSON**, dan daftar error code standar (`400`, `401`, `403`, `404`, `409`, `500` atau kode error domain)."
+    : "Endpoint/IPC table (Method, Path, Auth/Role, Purpose), example **Request/Response JSON** payloads, and standard error codes."}
+- **§13 (${id ? "Risiko & Mitigasi" : "Risks & Mitigations"})**: ${id
+    ? "Tabel risiko teknis, produk, dan keamanan beserta mitigasi konkret."
+    : "Table of technical, product, and security risks with concrete mitigations."}
+- **§14 (${id ? "Milestone & Urutan Pengerjaan" : "Milestones & Work Order"})**: ${id
+    ? "Urutan milestone bertahap dengan dependensi yang logis untuk dieksekusi coding agent (frontend-first atau slice vertikal) + sub-bagian **Executable Verification Checks** (test/lint/typecheck/build/smoke check yang harus lulus)."
+    : "Logically ordered milestones for coding agents + **Executable Verification Checks** (test/lint/typecheck/build/smoke checks that must pass)."}
+- **§15 (${openQ})**: ${id
+    ? `MAKSIMAL 5 pertanyaan yang benar-benar mengubah arah/scope produk; setiap pertanyaan satu item bernomor di SATU baris; keputusan kecil langsung putuskan sendiri dan tandai \`${assumptionTag}\`. Jika tidak ada yang perlu ditanyakan, tulis "Tidak ada — semua keputusan dikunci".`
+    : `MAX 5 high-impact questions, one numbered item per line; decide minor details yourself tagged with \`${assumptionTag}\`. If none, write "None — all decisions locked".`}
+
+${id
+    ? `Aturan tag asumsi: semua keputusan yang belum dikonfirmasi user WAJIB ditandai \`${assumptionTag}\`.`
+    : `Assumption tagging rule: tag every unconfirmed decision with \`${assumptionTag}\`.`} `;
 }
 
-export function clarifyPrompt(lang: string): string {
+export function clarifyPrompt(lang: string, kind: PrdKind = "new"): string {
   const bahasa = lang === "en" ? "English" : "Bahasa Indonesia";
-  return `Kamu senior PM yang mengklarifikasi ide produk sebelum menulis PRD.
-Dari ide berikut, hasilkan TEPAT 5 pertanyaan dalam ${bahasa} yang benar-benar mengubah arah atau scope produk (bukan trivia).
+  const kindHint =
+    kind === "feature"
+      ? lang === "en"
+        ? "This is a NEW FEATURE / MODULE being added to an existing product (use the provided parent product/contract context so you ask about integration, schema, permissions, and UX placement — not basic product identity)."
+        : "Ini adalah PENAMBAHAN FITUR / MODUL BARU pada produk yang SUDAH ADA (gunakan konteks produk induk & kontrak repo yang diberikan untuk menanyakan integrasi, skema data, permission, dan penempatan UI — jangan menanyakan ulang identitas produk dasar)."
+      : kind === "change"
+        ? lang === "en"
+          ? "This is a FOCUSED CHANGE to an existing product. Ask only high-impact scope/behaviour/edge-case/rollout questions relative to current behaviour."
+          : "Ini adalah PERUBAHAN TERFOKUS pada produk yang sudah ada. Ajukan hanya pertanyaan scope/perilaku/edge-case/akses yang berdampak besar terhadap perilaku sekarang."
+        : lang === "en"
+          ? "This is a new product idea. Ask questions that meaningfully shape scope, user model, core workflow, or technical architecture."
+          : "Ini ide produk baru. Ajukan pertanyaan yang benar-benar mengubah arah scope, model pengguna, alur inti, atau arsitektur teknis.";
+
+  return `Kamu senior PM yang mengklarifikasi kebutuhan sebelum menulis PRD.
+Konteks mode: ${kindHint}
+Dari konteks yang diberikan, hasilkan TEPAT 5 pertanyaan dalam ${bahasa} yang benar-benar mengubah arah atau scope (bukan trivia).
 Setiap item punya "type":
 - "choice": jawaban tunggal dari pilihan (options = 2-5 opsi). "multi": jawaban lebih dari satu (options = 2-6 opsi). "text": jawaban bebas/angka (options = []).
 - Setiap opsi adalah object {"label": "teks opsi", "recommended": true|false}.
-- recommended=true HANYA pada opsi yang paling masuk akal, aman, dan mudah dipertahankan sebagai default untuk produk ini (pikirkan seperti senior PM). Untuk "choice" tandai TEPAT SATU opsi; untuk "multi" boleh lebih dari satu.
+- recommended=true HANYA pada opsi yang paling masuk akal, aman, dan mudah dipertahankan sebagai default untuk konteks ini (pikirkan seperti senior PM). Untuk "choice" tandai TEPAT SATU opsi; untuk "multi" boleh lebih dari satu.
 - Opsi harus konkret dan bisa dipilih user yang tidak paham teknis — jangan opsi yang menggantung tanpa konteks.
 - Setiap item juga punya "context_note": satu-dua kalimat mengapa ini ditanyakan.
 Keluarkan HANYA array JSON tanpa teks lain:
 [{"question": "...", "type": "choice", "context_note": "...", "options": [{"label": "...", "recommended": true}]}]`;
 }
 
-export function revisePrompt(lang: string): string {
-  const bahasa = lang === "en" ? "ENGLISH" : "BAHASA INDONESIA";
-  return `Kamu merevisi PRD berdasarkan instruksi atau jawaban klarifikasi.
+export function revisePrompt(lang: string, kind: PrdKind = "new"): string {
+  const id = lang !== "en";
+  const bahasa = id ? "ENGLISH" : "BAHASA INDONESIA";
+  const count = sectionCountFor(kind);
+  const lastTitle = id ? "Asumsi & Keputusan" : "Assumptions & Decisions";
+  const heads = sectionsFor(lang, kind)
+    .map((s, i) => `## ${i + 1}. ${s}`)
+    .join("\n");
 
-Aturan revisi:
-- Pertahankan struktur 15 section PERSIS (heading dan nomor tidak berubah, bahasa dokumen tidak berubah).
-- Terapkan perubahan ke SEMUA section terdampak secara konsisten; angka/entitas/fitur yang berubah harus sinkron di semua section.
-- KONVERGEN: daftar pertanyaan di section terakhir HARUS menyusut; pertanyaan yang sudah terjawab jangan diulang. Maksimal 2 pertanyaan baru per revisi. Jika semua sudah terjawab, section terakhir menjadi "Asumsi & Keputusan" berisi daftar keputusan.
-- Keluarkan HANYA dokumen PRD Markdown penuh yang sudah direvisi — tanpa pembuka, tanpa penutup, tanpa blok kode. Output dalam ${bahasa}.`;
+  return `${id ? "Kamu merevisi PRD berdasarkan instruksi atau jawaban klarifikasi." : "You revise a PRD based on instructions or clarification answers."}
+
+${id ? "Aturan revisi:" : "Revision rules:"}
+- ${id ? `Pertahankan struktur ${count} section PERSIS (heading bernomor 1–${count} dan bahasa dokumen tidak berubah):` : `Preserve the EXACT ${count}-section structure (numbered headings 1–${count} and document language unchanged):`}
+${heads}
+- ${id ? "Terapkan perubahan ke SEMUA section terdampak secara konsisten (fitur, diagram Mermaid, data, API, UI, milestone, review flags); angka/entitas/fitur yang berubah harus sinkron di semua section." : "Apply changes consistently across ALL affected sections (features, Mermaid diagrams, data, API, UI, milestones, review flags)."}
+- ${id ? `KONVERGEN: daftar pertanyaan di section ${count} HARUS menyusut; pertanyaan yang sudah terjawab jangan diulang. Maksimal 2 pertanyaan baru per revisi. Jika semua sudah terjawab, ubah judul section ${count} menjadi "## ${count}. ${lastTitle}" berisi daftar keputusan terkunci.` : `CONVERGENT: questions in section ${count} MUST shrink; never repeat answered questions. Max 2 new questions per revision. When all are resolved, rename section ${count} to "## ${count}. ${lastTitle}" listing the locked decisions.`}
+- ${id ? `Keluarkan HANYA dokumen PRD Markdown penuh yang sudah direvisi — tanpa pembuka, tanpa penutup, tanpa blok kode. Output dalam ${lang === "en" ? "ENGLISH" : "BAHASA INDONESIA"}.` : `Output ONLY the full revised Markdown PRD — no intro, no outro, no code fences. Output in ${bahasa}.`}`;
 }
 
 export function sectionRegenPrompt(lang: string): string {
   const bahasa = lang === "en" ? "ENGLISH" : "BAHASA INDONESIA";
   return `Kamu meregenerasi SATU section dari PRD berdasarkan instruksi user.
 Aturan:
-- Keluarkan HANYA isi section yang diminta (tanpa heading, tanpa teks lain), dalam bahasa dan gaya dokumen asal.
+- Keluarkan HANYA isi section yang diminta (tanpa heading ## utama section tersebut, tanpa teks pembuka/penutup), dalam bahasa dan gaya dokumen asal.
+- Pertahankan kualitas teknis (ID unik, acceptance criteria terukur, tabel/diagram Mermaid bila relevan untuk section tersebut).
 - Output dalam ${bahasa}. Patuhi instruksi user; konsisten dengan konteks PRD yang diberikan.`;
 }
 
-export function translatePrompt(): string {
+export function translatePrompt(kind: PrdKind = "new"): string {
+  const count = sectionCountFor(kind);
   return `Kamu menerjemahkan PRD dari satu bahasa ke bahasa lain.
 Aturan ketat:
-- Pertahankan struktur 15 section PERSIS: nomor section tetap 1-15, heading diganti sesuai kamus bahasa target (ID ↔ EN).
-- Jangan mengubah makna, jangan menambah/mengurangi konten. Jumlah acceptance criteria harus sama dengan sumber.
-- Pertahankan format daftar centang, tabel, dan code block.
-- Istilah teknis (nama library, endpoint, nama field, value enum) TIDAK diterjemahkan — biarkan apa adanya.
+- Pertahankan struktur ${count} section PERSIS: nomor section tetap 1–${count}, heading diganti sesuai daftar heading target yang diberikan (ID ↔ EN).
+- Jangan mengubah makna, jangan menambah/mengurangi konten. Jumlah fitur, acceptance criteria, dan baris tabel harus sama dengan sumber.
+- Pertahankan format daftar centang, tabel, dan blok diagram Mermaid (\`\`\`mermaid ... \`\`\`) beserta code block lainnya.
+- Istilah teknis (nama library, endpoint, nama field, nama tabel/kolom, kode F-01/US-01/AC-01, value enum) TIDAK diterjemahkan — biarkan apa adanya.
 - Keluarkan HANYA dokumen PRD hasil terjemahan dalam Markdown.`;
 }
 
@@ -148,36 +350,59 @@ Keluarkan HANYA array JSON tanpa teks lain, urut sesuai input, dengan "no" sama 
 export const HEADING_MAP: Record<string, string> = {};
 [...SECTIONS].forEach((s, i) => (HEADING_MAP[s] = `## ${i + 1}. ${SECTIONS_EN[i]}`));
 [...SECTIONS_EN].forEach((s, i) => (HEADING_MAP[s] = `## ${i + 1}. ${SECTIONS[i]}`));
+[...FEATURE_SECTIONS].forEach((s, i) => (HEADING_MAP[s] = `## ${i + 1}. ${FEATURE_SECTIONS_EN[i]}`));
+[...FEATURE_SECTIONS_EN].forEach((s, i) => (HEADING_MAP[s] = `## ${i + 1}. ${FEATURE_SECTIONS[i]}`));
+[...CHANGE_SECTIONS].forEach((s, i) => (HEADING_MAP[s] = `## ${i + 1}. ${CHANGE_SECTIONS_EN[i]}`));
+[...CHANGE_SECTIONS_EN].forEach((s, i) => (HEADING_MAP[s] = `## ${i + 1}. ${CHANGE_SECTIONS[i]}`));
 
-export function designPrompt(lang: string): string {
-  const bahasa = lang === "en" ? "ENGLISH" : "BAHASA INDONESIA";
-  return `Kamu adalah senior product designer yang menulis DESIGN.md — dokumen design system ringkas yang dipakai agentic coding AI sebagai sumber kebenaran visual saat membangun UI produk.
+export function designPrompt(lang: string, preset?: string | null): string {
+  const id = lang !== "en";
+  const bahasa = id ? "BAHASA INDONESIA" : "ENGLISH";
+  const presetObj = DESIGN_PRESETS.find((p) => p.id === preset) ?? DESIGN_PRESETS[0];
+  const presetGuide = presetObj.guide;
 
-TULIS SEMUA OUTPUT DALAM ${bahasa}. Keluarkan HANYA isi dokumen DESIGN.md dalam format Markdown — tanpa pembuka, tanpa penutup, tanpa blok kode pembungkus. Mulai langsung dengan heading level 1.
+  return `${id
+    ? "Kamu adalah principal product designer + design-system architect yang menulis DESIGN.md — sumber kebenaran visual & arsitektur UI yang dipakai agentic coding AI agar frontend yang dibangun berkarakter, presisi, dan BEBAS dari AI Slop."
+    : "You are a principal product designer + design-system architect writing DESIGN.md — the visual & UI architecture source of truth for agentic coding AI so the frontend is crisp, intentional, and free of AI Slop."}
 
-Struktur WAJIB (heading persis seperti ini):
-# DESIGN.md — <Nama Produk>
-## Prinsip Visual
-## Tokens
-## Tipografi
-## Komponen
-## States
-## Aturan Anti-Slop
+TULIS SEMUA OUTPUT DALAM ${bahasa}. ${id
+    ? "Keluarkan HANYA isi dokumen DESIGN.md dalam format Markdown — tanpa pembuka, tanpa penutup, tanpa blok kode pembungkus. Mulai langsung dengan heading level 1."
+    : "Output ONLY the DESIGN.md Markdown document — no intro, no outro, no wrapping code fences. Start directly with H1."}
 
-Aturan isi:
-- "Tokens": tabel CSS custom properties — warna (background, surface, text, muted, border, 1 accent), radius, spacing scale, shadow. Value konkret (hex/rem), bukan deskripsi. Cocok untuk Tailwind CSS.
-- "Tipografi": font stack (pilih dari sistem/Google Fonts populer — jangan font langka), type scale, weight, line-height per peran teks.
-- "Komponen": 5-8 komponen inti yang benar-benar dibutuhkan produk ini (mis. tombol, input, kartu, tabel, modal, nav) — satu-dua baris aturan visual per komponen, sebutkan state utamanya.
-- "States": wajib design setiap state — empty, loading, error (dengan cara recover), success, disabled. Satu baris per state.
-- "Aturan Anti-Slop": daftar LARANGAN eksplisit yang membuat hasil AI tidak generik, minimal: (1) tanpa gradient dekoratif/glassmorphism/glow, (2) tanpa grid kartu identik icon-title-sentence, (3) tanpa emoji sebagai ikon, (4) copy harus spesifik ke domain produk — tanpa lorem ipsum, tanpa "Get Started" generik, (5) aksen warna dipakai hemat hanya untuk aksi utama, (6) semua halaman harus bisa dipakai di layar 390px.
-- Semua keputusan harus PERSIS untuk produk ini — baca PRD dan sesuaikan mood visual dengan domain dan target usernya (mis. fintech = presisi dan tenang; produk anak = hangat dan playful). Jangan pakai gaya default.
-- Ringkas: maksimal ~120 baris. Dokumen ini akan ditempel ke prompt agent coding.`;
+${id ? "ARAH ESTETIKA PILIHAN USER:" : "SELECTED AESTHETIC DIRECTION:"}
+${presetGuide}
+
+${id ? "STRUKTUR WAJIB (8 heading persis seperti ini):" : "REQUIRED STRUCTURE (exact 8 headings):"}
+# DESIGN.md — <${id ? "Nama Produk" : "Product Name"}>
+## 1. ${id ? "Arah Visual & Prinsip" : "Visual Direction & Principles"}
+## 2. ${id ? "Layout & Arsitektur Navigasi" : "Layout & Navigation Architecture"}
+## 3. ${id ? "Design Tokens (CSS Variables)" : "Design Tokens (CSS Variables)"}
+## 4. ${id ? "Tipografi & Skala" : "Typography & Scale"}
+## 5. ${id ? "Blueprint Halaman & Hierarki Komponen" : "Screen Blueprint & Component Hierarchy"}
+## 6. ${id ? "Komponen Inti & Interaction States" : "Core Components & Interaction States"}
+## 7. ${id ? "State Matrix & Microcopy" : "State Matrix & Microcopy"}
+## 8. ${id ? "Aturan Anti-AI-Slop" : "Anti-AI-Slop Rules"}
+
+${id ? "ATURAN ISI MENDALAM:" : "DETAILED CONTENT RULES:"}
+- **§1 (${id ? "Arah Visual & Prinsip" : "Visual Direction"})**: ${id ? "Jelaskan mood visual spesifik domain produk ini (bukan gaya SaaS default), 3–4 prinsip keputusan desain, serta alasan pemilihan tema terang/gelap yang cocok dengan konteks penggunaan." : "Domain-specific visual mood (never generic SaaS), 3–4 concrete design principles, and light/dark choice rationale."}
+- **§2 (${id ? "Layout & Arsitektur Navigasi" : "Layout & Navigation"})**: ${id ? "Tentukan pola shell (mis. fixed rail sidebar + fluid workspace, topnav minimal, atau split master-detail), max-width container, spacing grid (4px/8px), kepadatan layar (compact/comfortable), serta perilaku responsif di 390px vs 1440px (mis. drawer/bottom bar/stacking)." : "Shell pattern (sidebar rail / topnav / split-pane), container max-width, spacing rhythm, density, and 390px vs 1440px adaptation."}
+- **§3 (Design Tokens)**: ${id ? "Tabel token CSS variables konkret (hex/rem/px — BUKAN deskripsi): `--bg`, `--surface-1`, `--surface-2`, `--surface-elevated`, `--border`, `--border-strong`, `--text-primary`, `--text-muted`, `--accent`, `--accent-hover`, `--accent-fg`, `--success`, `--warning`, `--danger`, `--focus-ring`, radius scale (`sm/md/lg`), spacing scale, dan shadow/elevation. Pastikan kontras teks memenuhi WCAG AA (≥ 4.5:1)." : "Concrete CSS custom properties table (hex/rem/px, NOT prose): surface hierarchy, borders, text, single accent + contrast fg, semantic statuses, focus ring, radius, spacing, elevation. Ensure WCAG AA contrast (>= 4.5:1)."}
+- **§4 (${id ? "Tipografi & Skala" : "Typography & Scale"})**: ${id ? "Font display/body & monospace (pilih font populer/sistem/Google Fonts yang relevan, hindari kombinasi klise tanpa alasan), skala ukuran (`h1` s/d `caption`), weight, line-height, serta aturan `tabular-nums` untuk angka/tabel." : "Body/display & monospace font stack, full type scale (`h1` to `caption`), weight, line-height, and `tabular-nums` rules."}
+- **§5 (${id ? "Blueprint Halaman" : "Screen Blueprint"})**: ${id ? "Ambil daftar halaman dari PRD lalu petakan satu per satu: nama/route halaman, struktur zona layout (mis. header action bar + filter strip + main table), komponen yang dipakai, dan maks 1 Primary CTA per area agar hierarki tidak datar." : "Map every page from the PRD: route, layout zones, components used, and max 1 Primary CTA per view."}
+- **§6 (${id ? "Komponen Inti" : "Core Components"})**: ${id ? "6–10 komponen utama produk (tombol, input/select, tabel/list, card non-klise, modal/drawer, badge/chip, nav item, toast) dengan aturan visual spesifik + states (`default`, `hover`, `focus-visible`, `active`, `disabled`)." : "6–10 core components with visual rules and explicit `default`, `hover`, `focus-visible`, `active`, `disabled` states."}
+- **§7 (State Matrix & Microcopy)**: ${id ? "Aturan wajib 5 state global: **Empty** (ilustrasi minimal/ikon + pesan domain + CTA langsung), **Loading** (skeleton sesuai bentuk konten, bukan spinner polos), **Error** (pesan spesifik + tombol retry/recovery), **Success** (konfirmasi non-intrusif), **Disabled** (alasan jelas). Plus contoh microcopy tombol/error spesifik domain." : "Mandatory 5 states: Empty, Loading (content-shaped skeleton), Error (actionable recovery), Success, Disabled + domain-specific microcopy rules."}
+- **§8 (Anti-AI-Slop)**: ${id ? "Daftar LARANGAN keras dan terukur: (1) dilarang gradient dekoratif, glassmorphism blur berlebihan, atau neon glow; (2) dilarang grid 3 kolom kartu identik icon-judul-deskripsi generik; (3) dilarang emoji sebagai ikon UI — gunakan ikon vektor konsisten (Lucide/Heroicons); (4) dilarang placeholder copy (Lorem ipsum, \"Sample Project\", \"Get Started\", \"Welcome back!\"); (5) warna aksen maksimal 1 warna utama yang dipakai hemat hanya untuk aksi primer/status aktif; (6) dilarang dark-slate + purple/indigo glow default bila arah desain bukan itu; (7) wajib usable tanpa horizontal scroll di 390px dan rapi di 1440px." : "Hard anti-slop ban list: (1) no gratuitous gradients, glassmorphism, or neon glow; (2) no uniform 3-col icon-title-blurb card grids; (3) no emoji as UI icons — use consistent vector icon library; (4) no placeholder copy; (5) single primary accent used sparingly; (6) no unrequested dark-slate/indigo default; (7) usable without horizontal overflow at 390px and 1440px."}
+- ${id ? "Jika konteks menyebut DESIGN.md proyek induk (untuk fitur baru), WAJIB selaraskan token, tipografi, dan pola shell agar fitur baru terlihat menyatu sebagai satu produk yang sama." : "If parent DESIGN.md context is provided (for feature additions), MUST align tokens, typography, and shell patterns so the new feature feels native to the existing app."}
+- ${id ? "Target panjang: ringkas tapi padat informasi (~140–220 baris), langsung siap ditempel ke prompt agent coding." : "Target length: concise yet information-dense (~140–220 lines), directly actionable by coding agents."}`;
 }
 
 /** Prompt implementasi untuk agentic coding AI — komposisi murni (tanpa LLM). */
 export function agentPrompt(opts: {
   prd: string;
   designMd: string | null;
+  parentDesignMd?: string | null;
+  parentProjectName?: string | null;
+  kind?: PrdKind;
   projectName: string;
   stackHint?: string | null;
   /** false = prompt ringkas: jangan embed PRD/DESIGN, suruh agent baca file di repo */
@@ -186,47 +411,61 @@ export function agentPrompt(opts: {
   prdFile?: string;
 }): string {
   const parts: string[] = [];
-  const intro = `Kamu adalah senior fullstack engineer + UI designer. Implementasikan produk berikut secara front-end first: bangun UI lengkap dengan mock data dulu (asumsikan kontrak API dari PRD), baru backend menyusul.`;
+  const kind = opts.kind ?? "new";
+  const effectiveDesign = opts.designMd || opts.parentDesignMd || null;
+  const designSourceLabel = opts.designMd
+    ? "DESIGN.md proyek ini"
+    : opts.parentDesignMd
+      ? `DESIGN.md proyek induk (${opts.parentProjectName ?? "parent"})`
+      : null;
+
+  const intro =
+    kind === "new"
+      ? `Kamu adalah senior fullstack engineer + UI designer. Implementasikan produk berikut secara front-end first: bangun UI lengkap dengan mock data dulu (asumsikan kontrak API dari PRD), baru backend, DB, dan integrasi menyusul.`
+      : `Kamu adalah senior fullstack engineer + UI designer. Implementasikan ${kind === "feature" ? "FITUR / MODUL BARU" : "PERUBAHAN"} berikut di atas aplikasi yang SUDAH ADA. Patuhi aturan "Wajib Tidak Berubah", kontrak repo, dan jaga konsistensi visual penuh dengan UI yang sudah ada.`;
+
+  const antiSlop = `ATURAN ANTI-AI-SLOP & KUALITAS FE (wajib, non-negotiable):
+- ${effectiveDesign ? `Ikuti ${designSourceLabel} di bawah sebagai sumber kebenaran visual — jangan improvisasi palette/font/komponen sendiri.` : "Ikuti gaya visual & design system yang sudah ada di repo; jangan improvisasi gaya generik sendiri."}
+- Tanpa gradient dekoratif, glassmorphism, atau neon glow.
+- Tanpa grid kartu identik icon-title-sentence generik.
+- Tanpa emoji sebagai ikon UI; pakai library ikon vektor di stack (mis. lucide-react).
+- Copy spesifik ke domain produk — tanpa lorem ipsum, tanpa "Sample Project" / "Get Started" generik.
+- Implementasikan semua 5 state di setiap view/aksi: empty, loading (skeleton), error (dengan tombol recovery), success, disabled.
+- Semua halaman & dialog wajib usable di mobile (390px, tanpa horizontal overflow) dan desktop (1440px).
+- Verifikasi visual & fungsional sebelum selesai: cek layout di 390px & 1440px, pastikan kontras terbaca, dan jalankan verification checks di PRD.`;
+
   if (opts.embed === false) {
     parts.push(
       `${intro}
 
 MODE REFERENSI FILE — PRD tidak disertakan di prompt ini karena kamu berjalan di dalam repo. Baca file berikut SEBELUM menulis kode, urutannya:
-1. ${opts.prdFile ?? "docs/PRD.md"} — PRD produk ini (sumber kebenaran fitur/scope)
-2. AGENTS.md — kontrak mekanis repo (final; bila bertentangan dengan PRD, ini yang menang)
-3. DESIGN.md di root repo — kalau file ini belum ada di repo, ikuti gaya visual aplikasi yang sudah ada di module lain; jangan improvisasi gaya sendiri.
+1. ${opts.prdFile ?? "docs/PRD.md"} — PRD ini (sumber kebenaran scope, schema, API, acceptance criteria)
+2. AGENTS.md / CLAUDE.md — kontrak mekanis repo (final; bila bertentangan dengan PRD, ini yang menang)
+3. DESIGN.md di root repo — kalau file ini belum ada di repo, ikuti gaya visual & komponen primitif yang sudah ada di module lain; jangan improvisasi gaya sendiri.
 
 SEBELUM EKSEKUSI (wajib, jangan dilewati):
 - PRD adalah catatan KEPUTUSAN (kenapa + scope + acceptance criteria), bukan kontrak mekanis.
 - Bila implementasi butuh deviasi kontrak di AGENTS.md: catat deviasinya di AGENTS.md (bagian recorded deviations), bukan di PRD.
 - Bug fix/penyesuaian implementasi saat coding TIDAK boleh mengedit PRD — catat perubahan kontrak di AGENTS.md saja.
 
-ATURAN ANTI-AI-SLOP (wajib, non-negotiable):`
+${antiSlop}`
     );
-  } else {
-    parts.push(
-      `${intro}
+    return parts.join("\n\n");
+  }
+
+  parts.push(
+    `${intro}
 
 SEBELUM EKSEKUSI (wajib, jangan dilewati):
-- PRD ini adalah catatan KEPUTUSAN (kenapa + scope + acceptance criteria), bukan kontrak mekanis. Simpan/letakkan file PRD ini DI DALAM repo produk (mis. docs/prd-<module>.md) supaya referensi di dalamnya valid.
+- PRD ini adalah catatan KEPUTUSAN (kenapa + scope + acceptance criteria), bukan kontrak mekanis. Simpan/letakkan file PRD ini DI DALAM repo produk (mis. docs/prd-${opts.projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md) supaya referensi di dalamnya valid.
 - Baca AGENTS.md dan dokumen kontrak lain di repo kerja (mis. docs/ADDING-A-MODULE.md) SEBELUM menulis kode. Bila PRD bertentangan dengan kontrak di repo, kontrak repo yang menang — dan catat deviasinya di AGENTS.md, bukan di PRD.
 - Bug fix/penyesuaian implementasi saat coding TIDAK boleh mengedit PRD — catat perubahan kontrak di AGENTS.md saja.
 
-ATURAN ANTI-AI-SLOP (wajib, non-negotiable):
-- Ikuti DESIGN.md di bawah sebagai sumber kebenaran visual — jangan improvisasi gaya sendiri.
-- Tanpa gradient dekoratif, glassmorphism, atau glow.
-- Tanpa grid kartu identik icon-title-sentence.
-- Tanpa emoji sebagai ikon; pakai library ikon yang ada di stack.
-- Copy spesifik ke domain produk — tanpa lorem ipsum, tanpa placeholder "Sample Project".
-- Design semua state: empty, loading, error (dengan recovery), success, disabled.
-- Semua halaman usable di 390px dan desktop.
-- Cek hasil render sebelum selesai: buka di viewport 390px dan 1440px, perbaiki layout rusak dan masalah kontras.
-- Jangan mengarang fitur/data yang tidak ada di PRD.`
-    );
-  }
-  if (opts.embed === false) return parts.join("\n\n");
-  if (opts.designMd) {
-    parts.push(`===== DESIGN.md =====\n\n${opts.designMd}`);
+${antiSlop}`
+  );
+
+  if (effectiveDesign) {
+    parts.push(`===== DESIGN.md (${designSourceLabel}) =====\n\n${effectiveDesign}`);
   }
   parts.push(`===== PRD — ${opts.projectName} =====\n\n${opts.prd}`);
   if (opts.stackHint?.trim()) {

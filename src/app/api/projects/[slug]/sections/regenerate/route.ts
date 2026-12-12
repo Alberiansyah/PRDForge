@@ -28,7 +28,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
       model: cfg.model,
       ...reasoningField(cfg),
       stream: true,
-      max_tokens: 8192,
+      max_tokens: Math.min(cfg.maxTokens, 16384),
       messages: [
         { role: "system", content: sectionRegenPrompt(src.language) },
         {

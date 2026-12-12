@@ -19,9 +19,14 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
   if (last && !makeVersion) {
     db.update(prdVersions).set({ contentMd: content }).where(eq(prdVersions.id, last.id)).run();
     db.delete(validationResults).where(eq(validationResults.prdVersionId, last.id)).run();
-    // validasi ulang tanpa bikin versi: simpan hasil validasi langsung
-    const { validatePrd } = await import("@/lib/validate");
-    const checks = validatePrd(content, last.language);
+    // validasi ulang tanpa bikin versi: simpan hasil validasi sesuai kind proyek
+    const { validateByKind } = await import("@/lib/validate");
+    const { normalizeKind } = await import("@/lib/prompts");
+    const kind = normalizeKind(project.meta?.kind);
+    const srcName = kind === "new" && project.sourceProjectId
+      ? db.select({ name: projects.name }).from(projects).where(eq(projects.id, project.sourceProjectId)).get()?.name ?? null
+      : null;
+    const checks = validateByKind(content, last.language, kind, srcName);
     for (const c of checks) {
       db.insert(validationResults)
         .values({ id: uuid(), prdVersionId: last.id, checkKey: c.key, status: c.status, detail: c.detail })

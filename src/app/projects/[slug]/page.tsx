@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import MarkdownPreview from "@/components/MarkdownPreview";
+import { DESIGN_PRESETS, normalizeKind } from "@/lib/prompts";
 
 interface Validation {
   check_key: string;
@@ -45,85 +47,13 @@ const TRIGGER_LABEL: Record<string, string> = {
   manual_save: "simpan manual",
   restore: "restore",
   revise: "revisi jawaban",
+  import: "import",
 };
 
-/** Jawaban diangapi isi bila ada teks selain placeholder "Lainnya:" kosong. */
+/** Jawaban dianggap isi bila ada teks selain placeholder "Lainnya:" kosong. */
 function isAnswered(a: string | null): boolean {
   const t = (a ?? "").trim();
   return Boolean(t) && t !== "Lainnya:";
-}
-
-/** Render markdown minimal: heading, list, checkbox, tabel, code, blockquote, [asumsi] highlight. */
-function renderMarkdown(src: string): string {
-  const esc = (s: string) =>
-    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-  const inline = (s: string) =>
-    esc(s)
-      .replace(/`([^`]+)`/g, "<code>$1</code>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/\[asumsi\]/gi, '<mark style="background:rgba(245,158,11,0.25);color:var(--amber);border-radius:3px;padding:0 3px">[asumsi]</mark>');
-  const lines = src.split("\n");
-  const out: string[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const t = lines[i].trim();
-    if (/^#{1,3}\s/.test(t)) {
-      const lvl = t.match(/^#+/)![0].length;
-      out.push(`<h${lvl}>${inline(t.replace(/^#+\s*/, ""))}</h${lvl}>`);
-      i++;
-      continue;
-    }
-    if (/^```/.test(t)) {
-      const code: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i].trim().startsWith("```")) code.push(lines[i++]);
-      i++;
-      out.push(`<pre><code>${esc(code.join("\n"))}</code></pre>`);
-      continue;
-    }
-    if (/^>\s?/.test(t)) {
-      out.push(`<blockquote>${inline(t.replace(/^>\s?/, ""))}</blockquote>`);
-      i++;
-      continue;
-    }
-    if (/^\s*[-*]\s/.test(t)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\s*[-*]\s/.test(lines[i])) {
-        const c = lines[i].trim().replace(/^[-*]\s+/, "");
-        const task = c.match(/^\[([ xX])\]\s*(.*)$/);
-        items.push(
-          task
-            ? `<li class="task"><input type="checkbox" disabled ${task[1] !== " " ? "checked" : ""}><span>${inline(task[2])}</span></li>`
-            : `<li>${inline(c)}</li>`
-        );
-        i++;
-      }
-      out.push(`<ul>${items.join("")}</ul>`);
-      continue;
-    }
-    if (/^\s*\|/.test(t) && i + 1 < lines.length && /^\s*\|?[\s:|-]+\|/.test(lines[i + 1])) {
-      const head = t.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && lines[i].trim().startsWith("|")) {
-        rows.push(lines[i].trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
-        i++;
-      }
-      out.push(
-        `<table><thead><tr>${head.map((h) => `<th>${inline(h)}</th>`).join("")}</tr></thead><tbody>${rows
-          .map((r) => `<tr>${r.map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`)
-          .join("")}</tbody></table>`
-      );
-      continue;
-    }
-    if (!t) {
-      i++;
-      continue;
-    }
-    out.push(`<p>${inline(t)}</p>`);
-    i++;
-  }
-  return out.join("\n");
 }
 
 export default function Workspace() {
@@ -131,11 +61,15 @@ export default function Workspace() {
   const slug = params.slug;
 
   const [project, setProject] = useState<{
+    id: string;
     name: string;
     status: string;
     output_language: string;
     slug: string;
-    meta?: { targetUser?: string; platform?: string; contractNote?: string };
+    meta?: { targetUser?: string; platform?: string; contractNote?: string; kind?: "new" | "feature" | "change"; designPreset?: string };
+    repo_path?: string | null;
+    repo_context_at?: number | null;
+    repo_context_stats?: { files?: number; chars?: number; truncated?: string[] } | null;
   } | null>(null);
   const [source, setSource] = useState<{ slug: string; name: string } | null>(null);
   const [content, setContent] = useState("");
@@ -147,7 +81,7 @@ export default function Workspace() {
   const [clarifications, setClarifications] = useState<ClarItem[]>([]);
   const [status, setStatus] = useState("");
   const [streaming, setStreaming] = useState(false);
-  const [tab, setTab] = useState<"preview" | "edit" | "versions" | "diff" | "think">("preview");
+  const [tab, setTab] = useState<"preview" | "edit" | "design" | "versions" | "diff" | "think">("preview");
   const [diffSel, setDiffSel] = useState<{ v1: number; v2: number }>({ v1: 1, v2: 2 });
   const [diffResult, setDiffResult] = useState<{ line: string; type: string }[] | null>(null);
   const [regenSection, setRegenSection] = useState("");
@@ -165,92 +99,11 @@ export default function Workspace() {
   const [contractNote, setContractNote] = useState("");
   const [contractBusy, setContractBusy] = useState(false);
   const [repoPath, setRepoPath] = useState(() => (typeof window !== "undefined" ? localStorage.getItem("pf-repo-path") ?? "" : ""));
+  // recon repo: context pack kondisi aktual (tree + git + file terpilih) — dipakai generate/klarifikasi
+  const [reconBusy, setReconBusy] = useState(false);
+  const [reconInfo, setReconInfo] = useState<{ path: string; at: number; stats: { files?: number; chars?: number; truncated?: string[] } } | null>(null);
   const [agentCount, setAgentCount] = useState<number | null>(null);
-  const dirInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Kontrak: kirim daftar {name, content} ke server, simpan hasilnya
-  async function importFromFiles(files: { name: string; content: string }[], folderName: string) {
-    if (!files.length) return setStatus("Tidak ada AGENTS.md/CLAUDE.md/docs kontrak di folder itu.");
-    setContractBusy(true);
-    try {
-      const res = await fetch(`/api/projects/${slug}/import-contract`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ files }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        setContractNote(data.contract_note);
-        setStatus(`Kontrak diambil dari "${folderName}": ${data.files.join(", ")} (${(data.chars ?? 0).toLocaleString("id-ID")} kar)`);
-      } else {
-        setStatus(`Error: ${data.error ?? res.status}`);
-      }
-    } finally {
-      setContractBusy(false);
-    }
-  }
-
-  async function importFromDirHandle(dir: FileSystemDirectoryHandle) {
-    setContractBusy(true);
-    try {
-      const files: { name: string; content: string }[] = [];
-      const read = async (h: FileSystemFileHandle, name: string) => {
-        const f = await h.getFile();
-        if (f.size > 300_000) return;
-        files.push({ name, content: await f.text() });
-      };
-      const RE = /kontrak|contract|module|adding|architecture|convention/i;
-      for (const k of ["AGENTS.md", "CLAUDE.md"]) {
-        try { await read(await dir.getFileHandle(k), k); } catch {}
-      }
-      try {
-        const docs = await dir.getDirectoryHandle("docs");
-        for await (const [name, h] of (docs as unknown as { entries(): AsyncIterable<[string, FileSystemFileHandle | FileSystemDirectoryHandle]> }).entries()) {
-          if (h.kind === "file" && name.endsWith(".md") && RE.test(name)) await read(h as FileSystemFileHandle, `docs/${name}`);
-        }
-      } catch {}
-      await importFromFiles(files, dir.name);
-    } finally {
-      setContractBusy(false);
-    }
-  }
-
-  async function pickContractFolder() {
-    // jalur 1: File System Access API (Chrome/Edge) — dialog folder native
-    const dp = (window as { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
-    if (dp) {
-      let dir: FileSystemDirectoryHandle;
-      try {
-        dir = await dp.call(window);
-      } catch {
-        return; // user batal
-      }
-      return importFromDirHandle(dir);
-    }
-    // jalur 2 (fallback semua browser): input webkitdirectory
-    dirInputRef.current?.click();
-  }
-
-  async function onDirInput(e: React.ChangeEvent<HTMLInputElement>) {
-    const all = Array.from(e.target.files ?? []);
-    if (!all.length) return;
-    const folderName = (all[0] as File & { webkitRelativePath?: string }).webkitRelativePath?.split("/")[0] ?? "folder";
-    const RE = /kontrak|contract|module|adding|architecture|convention/i;
-    const files = await Promise.all(
-      all
-        .filter((f) => {
-          const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath ?? f.name;
-          return /^(AGENTS\.md|CLAUDE\.md)$/.test(f.name) || (rel.startsWith("docs/") && rel.endsWith(".md") && RE.test(rel));
-        })
-        .filter((f) => f.size <= 300_000)
-        .map(async (f) => ({
-          name: ((f as File & { webkitRelativePath?: string }).webkitRelativePath ?? f.name).split("/").slice(1).join("/") || f.name,
-          content: await f.text(),
-        }))
-    );
-    await importFromFiles(files, folderName);
-    e.target.value = "";
-  }
   // konfigurasi LLM efektif untuk streaming berjalan — dikirim server via SSE "meta",
   // diperbarui live kalau user mengubah Settings saat generate masih jalan
   const [llmMeta, setLlmMeta] = useState<{ model: string; effort: string; max_tokens: number } | null>(null);
@@ -284,22 +137,49 @@ export default function Workspace() {
   const [agentOpen, setAgentOpen] = useState(false);
   const [designBusy, setDesignBusy] = useState(false);
   const [hasDesign, setHasDesign] = useState(false);
+  const [designMd, setDesignMd] = useState("");
+  const [savedDesignMd, setSavedDesignMd] = useState("");
+  const [designView, setDesignView] = useState<"preview" | "edit">("preview");
+  const [designPreset, setDesignPreset] = useState("auto");
+  const [designValidations, setDesignValidations] = useState<{ key: string; status: "pass" | "warning" | "fail"; detail: Record<string, unknown> }[]>([]);
+  const [parentDesignAvailable, setParentDesignAvailable] = useState(false);
+  const [parentProjectName, setParentProjectName] = useState<string | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const thinkRef = useRef<HTMLDivElement>(null);
 
-  // section 15 "Pertanyaan Terbuka" dari PRD aktif — dihitung ulang otomatis saat dokumen berubah
-  const openQs = useMemo(() => {
-    const lines = content.split("\n");
-    const idx = lines.findIndex((l) => /^##\s+15\.\s/.test(l));
-    if (idx === -1) return [];
-    const qs: { no: number; text: string }[] = [];
-    for (let i = idx + 1; i < lines.length; i++) {
-      if (/^#{1,2}\s/.test(lines[i])) break;
-      const m = lines[i].match(/^(\d+)\.\s+(.+)/);
-      if (m && !/tidak ada/i.test(m[2])) qs.push({ no: Number(m[1]), text: m[2].trim() });
+  // Pertanyaan Terbuka dari PRD aktif (section 15 untuk new, section 11 untuk feature, section 9 untuk change)
+  const { openQs, openQSectionNo } = useMemo(() => {
+    const lines = content.split(/\r?\n/);
+    const matches = Array.from(content.matchAll(/^##\s+(?:(\d+)\.\s+)?(.+)$/gm));
+    if (!matches.length) return { openQs: [], openQSectionNo: null as number | null };
+    const targetMatch =
+      matches.find((m) => /pertanyaan terbuka|open questions/i.test(m[2])) ?? matches[matches.length - 1];
+    const headingText = targetMatch[2] ?? "";
+    if (/asumsi|assumption/i.test(headingText) && !/pertanyaan terbuka|open questions/i.test(headingText)) {
+      return { openQs: [], openQSectionNo: targetMatch[1] ? Number(targetMatch[1]) : null };
     }
-    return qs;
+    const secStartLine = lines.findIndex((l) => l.trim() === targetMatch[0].trim());
+    if (secStartLine === -1) return { openQs: [], openQSectionNo: null as number | null };
+    const secNo = targetMatch[1] ? Number(targetMatch[1]) : null;
+    const isCombinedFeatureSec = secNo === 11 && /urutan|implementation/i.test(headingText);
+    let collecting = !isCombinedFeatureSec;
+    const qs: { no: number; text: string }[] = [];
+    for (let i = secStartLine + 1; i < lines.length; i++) {
+      if (/^#{1,2}\s/.test(lines[i])) break;
+      if (!collecting && /pertanyaan terbuka|open questions/i.test(lines[i])) {
+        collecting = true;
+        continue;
+      }
+      if (!collecting && /^\s*\d+[.)]\s+.+\?/.test(lines[i])) {
+        collecting = true;
+      }
+      if (collecting) {
+        const m = lines[i].match(/^\s*(\d+)[.)]\s+(.+)/);
+        if (m && !/tidak ada|none\b/i.test(m[2])) qs.push({ no: Number(m[1]), text: m[2].trim() });
+      }
+    }
+    return { openQs: qs, openQSectionNo: secNo };
   }, [content]);
 
   // buka modal pertanyaan terbuka: ambil/buat opsi (★ rekomendasi pra-pilih seperti klarifikasi)
@@ -351,6 +231,16 @@ export default function Workspace() {
     const data = await res.json();
     setProject(data.project);
     setContractNote(data.project.meta?.contractNote ?? "");
+    setReconInfo(
+      data.project.repo_context_at
+        ? {
+            path: data.project.repo_path ?? "",
+            at: data.project.repo_context_at,
+            stats: data.project.repo_context_stats ?? {},
+          }
+        : null
+    );
+    setDesignPreset(data.project.meta?.designPreset ?? "auto");
     setSource(data.source_project);
     if (data.latest_prd) {
       setContent(data.latest_prd.content_md);
@@ -362,7 +252,14 @@ export default function Workspace() {
     const cl = await fetch(`/api/projects/${slug}/clarifications`).then((r) => r.json());
     setClarifications(cl.items ?? []);
     const ds = await fetch(`/api/projects/${slug}/design`).then((r) => r.json());
-    if (ds.design_md) setHasDesign(true);
+    if (ds.design_md) {
+      setHasDesign(true);
+      setDesignMd(ds.design_md);
+      setSavedDesignMd(ds.design_md);
+      setDesignValidations(ds.validations ?? []);
+    }
+    setParentDesignAvailable(Boolean(ds.parent_design_available));
+    setParentProjectName(ds.parent_project_name ?? null);
     loadVersions();
   }, [slug, loadVersions]);
 
@@ -444,12 +341,6 @@ export default function Workspace() {
             if (!line.startsWith("data:")) continue;
             try {
               const ev = JSON.parse(line.slice(5));
-              if (ev.type === "thinking") {
-                think += ev.text;
-                setThinkText(think);
-                if (thinkRef.current) thinkRef.current.scrollTop = thinkRef.current.scrollHeight;
-                setStatus("AI sedang berpikir…");
-              }
               if (ev.type === "thinking") {
                 think += ev.text;
                 setThinkText(think);
@@ -615,19 +506,55 @@ export default function Workspace() {
     a.click();
   }
 
-  /** Generate DESIGN.md via LLM lalu muat prompt agent. */
-  async function generateDesign() {
+  /** Generate DESIGN.md via LLM (dengan arah visual preset). */
+  async function generateDesign(openAgentAfter = false) {
     setDesignBusy(true);
-    setStatus("Menyusun DESIGN.md (token visual + aturan anti-slop)…");
+    setStatus("Menyusun DESIGN.md (arsitektur UI, token, blueprint, & aturan anti-slop)…");
     try {
-      const res = await fetch(`/api/projects/${slug}/design`, { method: "POST" });
+      const res = await fetch(`/api/projects/${slug}/design`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preset: designPreset }),
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
       setHasDesign(true);
-      setStatus("DESIGN.md tersimpan — dipakai sebagai konteks visual prompt agent.");
-      await loadAgentPrompt();
+      setDesignMd(data.design_md ?? "");
+      setSavedDesignMd(data.design_md ?? "");
+      setDesignValidations(data.validations ?? []);
+      setStatus("DESIGN.md tersimpan — siap direview dan dipakai sebagai sumber kebenaran FE.");
+      pushToast("ok", "DESIGN.md berhasil disusun dan divalidasi");
+      if (openAgentAfter) await loadAgentPrompt();
     } catch (err) {
-      setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus(`Error: ${msg}`);
+      pushToast("error", msg);
+    } finally {
+      setDesignBusy(false);
+    }
+  }
+
+  /** Simpan edit manual DESIGN.md ke database. */
+  async function saveDesign() {
+    if (!designMd.trim()) return;
+    setDesignBusy(true);
+    try {
+      const res = await fetch(`/api/projects/${slug}/design`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ design_md: designMd }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setHasDesign(true);
+      setSavedDesignMd(designMd);
+      setDesignValidations(data.validations ?? []);
+      setStatus("DESIGN.md tersimpan");
+      pushToast("ok", "Perubahan DESIGN.md tersimpan");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatus(`Error: ${msg}`);
+      pushToast("error", msg);
     } finally {
       setDesignBusy(false);
     }
@@ -650,6 +577,8 @@ export default function Workspace() {
   }
 
   const dirty = content !== savedContent;
+  const designDirty = designMd !== savedDesignMd;
+  const projectKind = normalizeKind(project?.meta?.kind);
 
   if (!project)
     return (
@@ -667,6 +596,12 @@ export default function Workspace() {
           <Link href="/" className="pf-btn pf-btn-ghost px-2 text-sm" title="Dashboard">←</Link>
           <h1 className="text-base font-bold">{project.name}</h1>
           <span className="pf-chip">{project.output_language}</span>
+          {projectKind === "feature" && (
+            <span className="pf-chip bg-[rgba(56,189,248,0.15)] text-sky-300 !border-0">fitur baru</span>
+          )}
+          {projectKind === "change" && (
+            <span className="pf-chip bg-[rgba(245,158,11,0.12)] text-amber-300 !border-0">perubahan</span>
+          )}
           <span
             className={`pf-chip !border-0 ${
               project.status === "final"
@@ -684,10 +619,19 @@ export default function Workspace() {
               href={`/projects/${source.slug}`}
               className="text-[11px] text-purple-300 bg-[rgba(168,85,247,0.12)] rounded-full px-2 py-0.5 hover:bg-[rgba(168,85,247,0.25)] transition-colors"
             >
-              ⎘ diadaptasi dari {source.name}
+              ⎘ {projectKind === "new" ? "diadaptasi dari" : "induk:"} {source.name}
             </Link>
           )}
           <div className="ml-auto flex gap-2">
+            {content && (
+              <Link
+                href={`/projects/clone?source=${project.id}&mode=feature`}
+                className="pf-btn text-xs"
+                title="Buat PRD fitur tambahan baru berdasarkan proyek ini"
+              >
+                + Tambah Fitur
+              </Link>
+            )}
             <button onClick={markFinal} className={`pf-btn text-xs ${project.status === "final" ? "!text-[color:var(--green)]" : ""}`}>
               {project.status === "final" ? "🔓 Buka Kunci" : "🔒 Tandai Final"}
             </button>
@@ -761,13 +705,19 @@ export default function Workspace() {
             </div>
 
             {/* tabs */}
-            <div className="flex gap-1 border-b px-3 pt-2" style={{ borderColor: "var(--border)" }}>
-              {([["preview", "👁 Preview"], ["edit", "✎ Editor"], ["versions", `🕘 Versi (${versions.length})`], ["diff", "⇄ Diff"], ...(thinkText ? [["think", `🧠 Thinking (${(thinkText.length / 1000).toFixed(1)}k)`] as const] : [])] as const).map(([k, label]) => (
+            <div className="flex flex-wrap gap-1 border-b px-3 pt-2" style={{ borderColor: "var(--border)" }}>
+              {([
+                ["preview", "👁 Preview"],
+                ["edit", "✎ Editor"],
+                ["design", `🎨 DESIGN.md${hasDesign ? " ✓" : ""}`],
+                ["versions", `🕘 Versi (${versions.length})`],
+                ["diff", "⇄ Diff"],
+                ...(thinkText ? [["think", `🧠 Thinking (${(thinkText.length / 1000).toFixed(1)}k)`] as const] : []),
+              ] as const).map(([k, label]) => (
                 <button
                   key={k}
                   onClick={() => {
                     setTab(k);
-                    // klik manual tab Thinking mengunci tampilan — auto-switch tidak menimpanya
                     if (k === "think") setThinkOpen(true);
                   }}
                   className={`px-3 py-1.5 text-xs rounded-t-lg transition-colors ${
@@ -791,10 +741,92 @@ export default function Workspace() {
                 </div>
               )}
               {tab === "preview" && (
-                <div
-                  className="md p-6 max-w-none min-w-0 overflow-x-hidden"
-                  dangerouslySetInnerHTML={{ __html: renderMarkdown(content) || '<p style="color:var(--muted)">Belum ada PRD — klik <strong>✦ Generate PRD</strong>.</p>' }}
+                <MarkdownPreview
+                  content={content}
+                  streaming={streaming}
+                  emptyHtml={'<p style="color:var(--muted)">Belum ada PRD — klik <strong>✦ Generate PRD</strong>.</p>'}
                 />
+              )}
+              {tab === "design" && (
+                <div className="flex flex-col h-full">
+                  <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b" style={{ borderColor: "var(--border)", background: "var(--surface-2)" }}>
+                    <select
+                      value={designPreset}
+                      onChange={(e) => setDesignPreset(e.target.value)}
+                      className="pf-input !w-auto !py-1.5 text-xs"
+                      title="Arah visual FE untuk DESIGN.md"
+                    >
+                      {DESIGN_PRESETS.map((p) => (
+                        <option key={p.id} value={p.id}>{p.label}</option>
+                      ))}
+                    </select>
+                    <button
+                      onClick={() => generateDesign(false)}
+                      disabled={designBusy || streaming || !content}
+                      className="pf-btn pf-btn-primary !py-1.5 text-xs"
+                    >
+                      {designBusy ? "⏳ Menyusun…" : hasDesign ? "↻ Regenerasi DESIGN.md" : "🎨 Generate DESIGN.md"}
+                    </button>
+                    {designMd && (
+                      <>
+                        <div className="pf-seg">
+                          <button type="button" className={designView === "preview" ? "on" : ""} onClick={() => setDesignView("preview")}>Preview</button>
+                          <button type="button" className={designView === "edit" ? "on" : ""} onClick={() => setDesignView("edit")}>Edit</button>
+                        </div>
+                        <button
+                          onClick={saveDesign}
+                          disabled={designBusy || !designDirty}
+                          className="pf-btn !py-1.5 text-xs"
+                        >
+                          💾 Simpan
+                        </button>
+                        <button
+                          onClick={() => {
+                            const a = document.createElement("a");
+                            a.href = `/api/projects/${slug}/design?download=1`;
+                            a.download = "";
+                            a.click();
+                          }}
+                          className="pf-btn !py-1.5 text-xs"
+                        >
+                          ⬇ Download
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  {projectKind !== "new" && parentDesignAvailable && !hasDesign && (
+                    <div className="px-4 py-2 text-xs border-b" style={{ borderColor: "var(--border)", background: "rgba(16,185,129,0.08)", color: "#6ee7b7" }}>
+                      Produk induk ({parentProjectName}) sudah punya <code>DESIGN.md</code> — Agent Prompt otomatis mewarisinya. Generate di sini jika fitur ini butuh token/komponen tambahan khusus.
+                    </div>
+                  )}
+                  {designValidations.length > 0 && (
+                    <div className="flex flex-wrap gap-3 px-4 py-2 border-b text-[11px]" style={{ borderColor: "var(--border)" }}>
+                      {designValidations.map((v) => (
+                        <span key={v.key} title={JSON.stringify(v.detail)} className={v.status === "pass" ? "text-[color:var(--green)]" : "text-[color:var(--amber)]"}>
+                          {v.status === "pass" ? "✅" : "⚠️"} {v.key}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {!designMd ? (
+                    <div className="p-8 text-center text-sm text-[color:var(--muted)] space-y-2">
+                      <p className="font-medium text-[color:var(--text)]">DESIGN.md belum dibuat untuk proyek ini</p>
+                      <p className="text-xs max-w-md mx-auto leading-relaxed">
+                        DESIGN.md mengunci arah visual, arsitektur layout, CSS tokens, blueprint halaman, 5 UI states, dan aturan anti-AI-slop sebelum frontend dibangun.
+                      </p>
+                    </div>
+                  ) : designView === "preview" ? (
+                    <MarkdownPreview content={designMd} />
+                  ) : (
+                    <textarea
+                      value={designMd}
+                      onChange={(e) => setDesignMd(e.target.value)}
+                      spellCheck={false}
+                      className="w-full flex-1 min-h-[55vh] bg-transparent p-5 font-mono text-xs outline-none resize-none"
+                      style={{ lineHeight: 1.7 }}
+                    />
+                  )}
+                </div>
               )}
               {tab === "edit" && (
                 <textarea
@@ -938,61 +970,49 @@ export default function Workspace() {
                 placeholder="mis. baris kontrak module KitForge (route /apps/..., permission v1, registry.ts, tanpa hotkey global)…"
                 className="pf-input font-mono text-[11px]"
               />
-              <div className="flex items-center gap-2 mt-2">
-                <button
-                  onClick={pickContractFolder}
-                  disabled={contractBusy}
-                  className="pf-btn text-xs whitespace-nowrap"
-                  title="Pilih folder repo via dialog sistem — AGENTS.md/CLAUDE.md + docs kontrak dibaca langsung"
-                >
-                  📁 Pilih folder repo
-                </button>
-                <input
-                  type="file"
-                  multiple
-                  // @ts-expect-error atribut non-standar (fallback pilih folder untuk semua browser)
-                  webkitdirectory=""
-                  ref={dirInputRef}
-                  className="hidden"
-                  onChange={onDirInput}
-                />
-                <input
-                  value={repoPath}
-                  onChange={(e) => setRepoPath(e.target.value)}
-                  placeholder="path repo target, mis. E:\App\KitForge"
-                  className="pf-input font-mono text-[11px] flex-1"
-                />
-                <button
-                  onClick={async () => {
-                    setContractBusy(true);
-                    try {
-                      const res = await fetch(`/api/projects/${slug}/import-contract`, {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ repo_path: repoPath }),
-                      });
-                      const data = await res.json().catch(() => ({}));
-                      if (res.ok) {
-                        setContractNote(data.contract_note);
+              <div className="mt-2 space-y-2">
+                <div>
+                  <label className="text-[11px] text-[color:var(--muted)] block mb-1">Path repo di server atau URL repo (mis. E:\App\KitForge / https://github.com/user/repo)</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={repoPath}
+                      onChange={(e) => setRepoPath(e.target.value)}
+                      placeholder="E:\App\KitForge atau https://github.com/user/repo"
+                      className="pf-input font-mono text-[11px] flex-1 min-w-0"
+                    />
+                    <button
+                      onClick={async () => {
+                        setContractBusy(true);
                         try {
-                          localStorage.setItem("pf-repo-path", repoPath.trim());
-                          const paths: string[] = JSON.parse(localStorage.getItem("pf-repo-paths") ?? "[]");
-                          if (!paths.includes(repoPath.trim())) localStorage.setItem("pf-repo-paths", JSON.stringify([repoPath.trim(), ...paths].slice(0, 8)));
-                        } catch {}
-                        setStatus(`Kontrak diambil dari repo: ${data.files.join(", ")} (${(data.chars ?? 0).toLocaleString("id-ID")} kar)`);
-                      } else {
-                        setStatus(`Error: ${data.error ?? res.status}`);
-                      }
-                    } finally {
-                      setContractBusy(false);
-                    }
-                  }}
-                  disabled={contractBusy || !repoPath.trim()}
-                  className="pf-btn text-xs whitespace-nowrap"
-                  title="Baca AGENTS.md/CLAUDE.md + docs/*.md kontrak dari repo, isi kolom di atas otomatis"
-                >
-                  ⬇ Ambil dari repo
-                </button>
+                          const res = await fetch(`/api/projects/${slug}/import-contract`, {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ repo_path: repoPath }),
+                          });
+                          const data = await res.json().catch(() => ({}));
+                          if (res.ok) {
+                            setContractNote(data.contract_note);
+                            try {
+                              localStorage.setItem("pf-repo-path", repoPath.trim());
+                              const paths: string[] = JSON.parse(localStorage.getItem("pf-repo-paths") ?? "[]");
+                              if (!paths.includes(repoPath.trim())) localStorage.setItem("pf-repo-paths", JSON.stringify([repoPath.trim(), ...paths].slice(0, 8)));
+                            } catch {}
+                            setStatus(`Kontrak diambil dari repo: ${data.files.join(", ")} (${(data.chars ?? 0).toLocaleString("id-ID")} kar)`);
+                          } else {
+                            setStatus(`Error: ${data.error ?? res.status}`);
+                          }
+                        } finally {
+                          setContractBusy(false);
+                        }
+                      }}
+                      disabled={contractBusy || !repoPath.trim()}
+                      className="pf-btn text-xs whitespace-nowrap"
+                      title="Baca AGENTS.md/CLAUDE.md + docs/*.md kontrak dari repo, isi kolom di atas otomatis"
+                    >
+                      ⬇ Ambil kontrak
+                    </button>
+                  </div>
+                </div>
               </div>
               <button
                 onClick={async () => {
@@ -1013,6 +1033,60 @@ export default function Workspace() {
               >
                 {contractBusy ? "⏳ Menyimpan…" : "💾 Simpan Konteks"}
               </button>
+
+              {/* Recon repo — context pack kondisi aktual untuk generate/klarifikasi */}
+              <div className="mt-4 pt-3 border-t border-[color:var(--border)]">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)] mb-2">Recon repo (PRD feature/change)</h3>
+                <p className="text-xs text-[color:var(--muted)] mb-2 leading-relaxed">
+                  Scan repo: struktur + git log + file kunci, lalu AI memilih file relevan dengan ide ini —
+                  hasilnya context pack kondisi <b>aktual</b> aplikasi, otomatis dikirim ke AI tiap generate & klarifikasi. Bukan dokumen basi.
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={async () => {
+                      if (!repoPath.trim()) return setStatus("Isi path repo dulu di kolom path di atas.");
+                      setReconBusy(true);
+                      setStatus("Merecon repo (struktur → pemilihan file oleh AI → baca file)…");
+                      try {
+                        const res = await fetch(`/api/projects/${slug}/recon`, {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ repo_path: repoPath }),
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (res.ok) {
+                          setReconInfo({ path: data.repo_path, at: data.at, stats: data.stats ?? {} });
+                          try {
+                            localStorage.setItem("pf-repo-path", repoPath.trim());
+                            const paths: string[] = JSON.parse(localStorage.getItem("pf-repo-paths") ?? "[]");
+                            if (!paths.includes(repoPath.trim())) localStorage.setItem("pf-repo-paths", JSON.stringify([repoPath.trim(), ...paths].slice(0, 8)));
+                          } catch {}
+                          setStatus(`Recon selesai: ${data.stats?.files ?? 0} file terpilih, ${(data.stats?.chars ?? 0).toLocaleString("id-ID")} kar${(data.stats?.truncated ?? []).length ? `, ${data.stats.truncated.length} dilewati/dipotong` : ""}`);
+                        } else {
+                          setStatus(`Error recon: ${data.error ?? res.status}`);
+                        }
+                      } finally {
+                        setReconBusy(false);
+                      }
+                    }}
+                    disabled={reconBusy || !repoPath.trim()}
+                    className="pf-btn text-xs whitespace-nowrap"
+                    title="Scan repo 2-pass: URL di-clone (shallow) atau path dibaca langsung; tree + git + file kunci, AI pilih file relevan, simpan context pack ke proyek"
+                  >
+                    {reconBusy ? "⏳ Merecon…" : "🔎 Recon Repo"}
+                  </button>
+                  {reconInfo && (
+                    <span className="text-[11px] text-[color:var(--muted)] tabular-nums">
+                      ✓ {reconInfo.path} — {new Date(reconInfo.at).toLocaleString("id-ID")} · {reconInfo.stats.files ?? 0} file · {(reconInfo.stats.chars ?? 0).toLocaleString("id-ID")} kar
+                    </span>
+                  )}
+                </div>
+                {(reconInfo?.stats?.truncated ?? []).length > 0 && (
+                  <p className="text-[11px] text-[color:var(--amber)] mt-1">
+                    Dilewati/dipotong: {reconInfo!.stats.truncated!.join(", ")}
+                  </p>
+                )}
+              </div>
             </div>
             )}
 
@@ -1021,16 +1095,23 @@ export default function Workspace() {
                 <h2 className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)] mb-3">Agent Prompt</h2>
                 <p className="text-xs text-[color:var(--muted)] mb-3 leading-relaxed">
                   Prompt implementasi siap-tempel untuk Claude Code / Cursor / agent coding —
-                  aturan anti-slop{hasDesign ? " + DESIGN.md " : " "}<span className="text-[color:var(--amber)]">{hasDesign ? "terpasang ✓" : "(DESIGN.md belum digenerate — opsional tapi disarankan)"}</span>
+                  aturan anti-slop{" "}
+                  {hasDesign ? (
+                    <span className="text-[color:var(--green)]">+ DESIGN.md terpasang ✓</span>
+                  ) : parentDesignAvailable ? (
+                    <span className="text-[color:var(--green)]">+ mewarisi DESIGN.md induk ✓</span>
+                  ) : (
+                    <span className="text-[color:var(--amber)]">(DESIGN.md belum digenerate — disarankan untuk anti-AI-slop)</span>
+                  )}
                 </p>
                 {agentCount !== null && (
-                  <p className="pf-hint mb-3">Total {(agentCount ?? 0).toLocaleString("id-ID")} karakter — terbesar biasanya isi PRD itu sendiri. Untuk eksekusi module, gunakan prompt dari proyek clone-nya (bukan proyek induk — PRD induk hanya referensi cloning).</p>
+                  <p className="pf-hint mb-3">Total {(agentCount ?? 0).toLocaleString("id-ID")} karakter — terbesar biasanya isi PRD itu sendiri.</p>
                 )}
                 <div className="space-y-2">
                   <button
-                    onClick={generateDesign}
+                    onClick={() => generateDesign(true)}
                     disabled={designBusy || streaming}
-                    className={`pf-btn w-full text-xs ${hasDesign ? "" : "pf-btn-primary"}`}
+                    className={`pf-btn w-full text-xs ${hasDesign || parentDesignAvailable ? "" : "pf-btn-primary"}`}
                   >
                     {designBusy ? "⏳ Menyusun…" : hasDesign ? "↻ Regenerasi DESIGN.md" : "🎨 Generate DESIGN.md"}
                   </button>
@@ -1212,7 +1293,7 @@ export default function Workspace() {
               <div>
                 <h2 className="text-base font-bold">Jawab Pertanyaan Terbuka</h2>
                 <p className="text-xs text-[color:var(--muted)]">
-                  Dari section 15 PRD aktif. Kosong = AI memutuskan sendiri dengan asumsi paling aman ([asumsi]).
+                  Dari section {openQSectionNo ?? 15} PRD aktif. Kosong = AI memutuskan sendiri dengan asumsi paling aman ([asumsi]).
                 </p>
               </div>
               <button onClick={() => setOpenQOpen(false)} className="pf-btn pf-btn-ghost ml-auto px-2 text-lg" title="Tutup (Esc)">✕</button>

@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { DESIGN_PRESETS } from "@/lib/prompts";
 
 const PLATFORMS = [
   { id: "web", label: "Web", icon: "🌐" },
@@ -25,10 +27,11 @@ export default function NewProject() {
   const [importName, setImportName] = useState("");
   const [name, setName] = useState("");
   const [lang, setLang] = useState("id");
-  const [platform, setPlatform] = useState(""); // "" = biarkan AI memutuskan
+  const [platform, setPlatform] = useState("");
   const [platformCustom, setPlatformCustom] = useState("");
   const [audiencePreset, setAudiencePreset] = useState("");
   const [targetUser, setTargetUser] = useState("");
+  const [designPreset, setDesignPreset] = useState("auto");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const router = useRouter();
@@ -81,7 +84,7 @@ export default function NewProject() {
         idea_raw: idea,
         name: name || undefined,
         output_language: lang,
-        meta: { targetUser, platform: platformValue },
+        meta: { targetUser, platform: platformValue, designPreset },
       }),
     });
     setBusy(false);
@@ -94,15 +97,20 @@ export default function NewProject() {
     <main className="min-h-screen">
       <div className="max-w-2xl mx-auto p-6">
         <button onClick={() => router.back()} className="pf-btn-ghost pf-btn mb-4 -ml-2 text-xs">← Kembali</button>
-        <h1 className="text-xl font-bold mb-1">Proyek Baru</h1>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+          <h1 className="text-xl font-bold">Proyek Baru</h1>
+          <Link href="/projects/clone?mode=feature" className="text-xs text-[color:var(--accent-hover)] hover:underline">
+            + Tambah fitur pada proyek existing →
+          </Link>
+        </div>
         <div className="pf-seg mb-2">
-          <button type="button" className={mode === "ide" ? "on" : ""} onClick={() => setMode("ide")}>✦ Ide baru</button>
+          <button type="button" className={mode === "ide" ? "on" : ""} onClick={() => setMode("ide")}>✦ Ide aplikasi baru</button>
           <button type="button" className={mode === "import" ? "on" : ""} onClick={() => setMode("import")}>⬆ Import PRD</button>
         </div>
         <p className="text-sm text-[color:var(--muted)] mb-6">
           {mode === "ide"
-            ? "Satu input wajib: idenya. Sisanya opsional — membantu AI kalau kamu sudah tahu, dibiarkan kosong juga tidak apa-apa."
-            : "Buat proyek sumber dari PRD yang sudah ada (mis. PRD aplikasi induk seperti KitForge) — nanti jadi sumber Clone untuk ide-ide berikutnya. Tanpa generate, markdown dipakai apa adanya."}
+            ? "Satu input wajib: idenya. Sisanya opsional — membantu AI menyusun PRD 15 section, diagram ERD/Sequence, & DESIGN.md."
+            : "Buat proyek sumber dari PRD yang sudah ada (mis. PRD aplikasi induk seperti KitForge) — nanti jadi induk untuk Tambah Fitur atau Clone."}
         </p>
         {mode === "import" ? (
           <div className="pf-card pf-panel space-y-4">
@@ -182,7 +190,7 @@ export default function NewProject() {
               </div>
             </div>
 
-            {/* platform: pilihan visual + manual */}
+            {/* platform */}
             <div>
               <label className="pf-label">Platform</label>
               <div className="flex flex-wrap gap-2">
@@ -220,7 +228,7 @@ export default function NewProject() {
               {!platform && <p className="pf-hint">Dikosongkan = AI memilih platform paling masuk akal untuk ide ini (bertanda [asumsi]).</p>}
             </div>
 
-            {/* target pengguna: pilihan cepat + teks bebas */}
+            {/* target pengguna */}
             <div>
               <label className="pf-label">Target pengguna</label>
               <div className="flex flex-wrap gap-2 mb-2">
@@ -251,6 +259,28 @@ export default function NewProject() {
                 <p className="pf-hint">Contoh {AUDIENCES.find((a) => a.id === audiencePreset)?.label}: {AUDIENCES.find((a) => a.id === audiencePreset)?.example}. Edit bebas di atas.</p>
               )}
               {!audiencePreset && !targetUser && <p className="pf-hint">Dikosongkan = AI menentukan persona paling relevan (bertanda [asumsi]).</p>}
+            </div>
+
+            {/* arah visual FE / Anti-AI-Slop */}
+            <div>
+              <label className="pf-label">Arah Visual Frontend (untuk DESIGN.md · Anti-AI-Slop)</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {DESIGN_PRESETS.map((dp) => (
+                  <button
+                    key={dp.id}
+                    type="button"
+                    onClick={() => setDesignPreset(dp.id)}
+                    className={`text-left rounded-lg px-3 py-2 border transition-colors ${
+                      designPreset === dp.id
+                        ? "border-[color:var(--accent)] bg-[rgba(99,102,241,0.12)] text-white"
+                        : "border-[color:var(--border)] text-[color:var(--muted)] hover:text-white hover:border-[#3a3a46]"
+                    }`}
+                  >
+                    <span className="block text-xs font-semibold text-[color:var(--text)]">{dp.label}</span>
+                    <span className="block text-[11px] text-[color:var(--muted)] mt-0.5 leading-snug">{dp.desc}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 

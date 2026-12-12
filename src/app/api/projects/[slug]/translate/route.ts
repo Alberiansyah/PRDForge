@@ -4,14 +4,16 @@ import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { saveVersion, latestVersion, translatePrompt } from "@/lib/generator";
+import { normalizeKind, sectionCountFor, sectionsFor, PrdKind } from "@/lib/prompts";
 
 export const maxDuration = 600;
 
-function docComplete(md: string): boolean {
+function docComplete(md: string, kind: PrdKind): boolean {
+  const target = sectionCountFor(kind);
   const heads = Array.from(md.matchAll(/^##\s+(\d+)\./gm)).map((m) => Number(m[1]));
-  if (heads.length < 15) return false;
+  if (heads.length < target) return false;
   const sorted = Array.from(new Set(heads)).sort((a, b) => a - b);
-  return sorted.length >= 15 && sorted[0] === 1 && sorted[14] === 15;
+  return sorted.length >= target && sorted[0] === 1 && sorted[target - 1] === target;
 }
 
 export async function POST(req: NextRequest, ctx: { params: { slug: string } }) {
@@ -26,7 +28,13 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
     return new Response(JSON.stringify({ error: `PRD aktif sudah berbahasa ${target}` }), { status: 400 });
   }
 
+  const kind = normalizeKind(project.meta?.kind);
+  const targetCount = sectionCountFor(kind);
+  const targetHeads = sectionsFor(target, kind).map((s, i) => `## ${i + 1}. ${s}`).join("\n");
   const cfg = getLlmConfig();
+  const sys = translatePrompt(kind);
+  const userMsg = `Terjemahkan PRD berikut ke ${target === "en" ? "Bahasa Inggris" : "Bahasa Indonesia"}. Gunakan heading section persis seperti daftar berikut (nomor tetap 1–${targetCount}):\n${targetHeads}\n\n${src.contentMd}`;
+
   const upstream = await fetch(`${cfg.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
@@ -36,11 +44,8 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
       stream: true,
       max_tokens: cfg.maxTokens,
       messages: [
-        { role: "system", content: translatePrompt() },
-        {
-          role: "user",
-          content: `Terjemahkan PRD berikut ke ${target === "en" ? "Bahasa Inggris" : "Bahasa Indonesia"}. Gunakan heading section sesuai bahasa target (nomor tetap 1-15):\n\n${src.contentMd}`,
-        },
+        { role: "system", content: sys },
+        { role: "user", content: userMsg },
       ],
     }),
   }).catch((e) => e);
@@ -56,7 +61,6 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
       let content = "";
       let usage: { prompt_tokens?: number; completion_tokens?: number } | undefined;
       try {
-        // info konfigurasi efektif ke UI
         controller.enqueue(
           encoder.encode(`data: ${JSON.stringify({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: cfg.maxTokens })}\n\n`)
         );
@@ -90,9 +94,8 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
           return acc;
         };
         content = await pump(upstream as Response);
-        // auto-continue bila dokumen terpotong
         let continuations = 0;
-        while (!docComplete(content) && continuations < 3 && content.trim()) {
+        while (!docComplete(content, kind) && continuations < 3 && content.trim()) {
           continuations++;
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "warn", message: `Terjemahan terpotong — lanjutan #${continuations}…` })}\n\n`));
           const tail = content.slice(-1200);
@@ -105,10 +108,10 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
               stream: true,
               max_tokens: cfg.maxTokens,
               messages: [
-                { role: "system", content: translatePrompt() },
-                { role: "user", content: `Terjemahkan PRD berikut ke ${target === "en" ? "Bahasa Inggris" : "Bahasa Indonesia"}:\n\n${src.contentMd}` },
+                { role: "system", content: sys },
+                { role: "user", content: userMsg },
                 { role: "assistant", content: tail },
-                { role: "user", content: "Lanjutkan TEPAT dari titik berhenti — jangan ulangi teks, jangan mulai dari awal. Lanjutkan hingga section 15 selesai." },
+                { role: "user", content: `Lanjutkan TEPAT dari titik berhenti — jangan ulangi teks, jangan mulai dari awal. Lanjutkan hingga section ${targetCount} selesai.` },
               ],
             }),
           }).catch((e) => e);
@@ -123,6 +126,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
           trigger: "translate",
           triggerDetail: `dari v${src.versionNo} (${src.language})`,
           model: cfg.model,
+          kind,
           promptTokens: usage?.prompt_tokens ?? null,
           completionTokens: usage?.completion_tokens ?? null,
         });

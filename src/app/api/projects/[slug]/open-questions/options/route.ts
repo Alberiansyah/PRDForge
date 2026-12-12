@@ -24,7 +24,7 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const src = await latestVersion(project.id);
   const cfg = getLlmConfig();
   const qa = questions.map((q: { no: number; text: string }) => `${q.no}. ${q.text}`).join("\n");
-  const context = src ? `Konteks: PRD produk berikut.\n\n${src.contentMd.slice(0, 6000)}\n\n` : "";
+  const context = src ? `Konteks: PRD produk berikut.\n\n${src.contentMd.slice(0, 12000)}\n\n` : "";
   const system = openOptionsPrompt(project.outputLanguage);
   const user = `${context}Pertanyaan terbuka dari PRD:\n${qa}\n\nHasilkan opsi jawaban sebagai array JSON.`;
   const raw = await llmComplete(cfg, system, user, 4096);

@@ -12,6 +12,8 @@ interface ProjectItem {
   updated_at: number;
   idea_snippet: string;
   source_project_id: string | null;
+  kind?: "new" | "feature" | "change";
+  has_design_md?: boolean;
 }
 
 const STATUS: Record<string, { label: string; cls: string }> = {
@@ -90,8 +92,8 @@ export default function Dashboard() {
             <button className={status === "draft" ? "on" : ""} onClick={() => setStatus("draft")}>Draft</button>
             <button className={status === "final" ? "on" : ""} onClick={() => setStatus("final")}>Final</button>
           </div>
-          <Link href="/projects/clone" className="pf-btn text-xs shrink-0" title="Clone & adaptasi PRD lama">
-            ⎘ Clone
+          <Link href="/projects/clone" className="pf-btn text-xs shrink-0" title="Tambah fitur baru di aplikasi existing, perubahan kecil, atau clone pola">
+            ⎘ Fitur / Clone
           </Link>
         </div>
 
@@ -127,8 +129,17 @@ export default function Dashboard() {
                   <div className="flex items-center gap-2 mb-2">
                     <span className={`pf-chip !border-0 ${s.cls}`}>{s.label}</span>
                     <span className="pf-chip">{p.output_language}</span>
-                    {p.source_project_id && (
+                    {p.kind === "feature" && (
+                      <span className="pf-chip bg-[rgba(56,189,248,0.15)] text-sky-300 !border-0">fitur baru</span>
+                    )}
+                    {p.kind === "change" && (
+                      <span className="pf-chip bg-[rgba(245,158,11,0.12)] text-amber-300 !border-0">perubahan</span>
+                    )}
+                    {p.source_project_id && p.kind !== "feature" && p.kind !== "change" && (
                       <span className="pf-chip bg-[rgba(168,85,247,0.15)] text-purple-300 !border-0">clone</span>
+                    )}
+                    {p.has_design_md && (
+                      <span className="pf-chip bg-[rgba(16,185,129,0.12)] text-emerald-300 !border-0" title="DESIGN.md tersedia">design</span>
                     )}
                     <span className="ml-auto text-[11px] text-[color:var(--muted)] tabular-nums">
                       {new Date(p.updated_at).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}

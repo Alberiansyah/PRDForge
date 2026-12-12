@@ -6,7 +6,7 @@ export const projects = sqliteTable("projects", {
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   ideaRaw: text("idea_raw").notNull(),
-  meta: text("meta", { mode: "json" }).$type<{ targetUser?: string; platform?: string; notes?: string; contractNote?: string; kind?: "new" | "change" }>().default({}),
+  meta: text("meta", { mode: "json" }).$type<{ targetUser?: string; platform?: string; notes?: string; contractNote?: string; kind?: "new" | "feature" | "change"; designPreset?: string }>().default({}),
   outputLanguage: text("output_language").notNull().default("id"), // id | en
   status: text("status").notNull().default("ide"), // ide | klarifikasi | draft | final
   sourceProjectId: text("source_project_id"),
@@ -18,6 +18,10 @@ export const projects = sqliteTable("projects", {
   designMd: text("design_md"), // DESIGN.md per proyek — token & aturan anti-slop, disusun LLM
   designMdModel: text("design_md_model"),
   designMdAt: integer("design_md_at"),
+  repoPath: text("repo_path"), // path absolut repo target yang sudah direcon
+  repoContextMd: text("repo_context_md"), // context pack hasil recon repo (tree + git log + file terpilih)
+  repoContextAt: integer("repo_context_at"),
+  repoContextStats: text("repo_context_stats", { mode: "json" }).$type<{ files?: number; chars?: number; truncated?: string[] } | null>(),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
   updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
 });

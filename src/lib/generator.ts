@@ -1,9 +1,18 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { prdVersions, validationResults } from "@/lib/db/schema";
+import { projects, prdVersions, validationResults } from "@/lib/db/schema";
 import { getLlmConfig, llmComplete } from "@/lib/llm";
-import { masterPrompt, revisePrompt, sectionRegenPrompt, translatePrompt, HEADING_MAP, SECTIONS, SECTIONS_EN } from "@/lib/prompts";
-import { validatePrd } from "@/lib/validate";
+import {
+  masterPrompt,
+  revisePrompt,
+  sectionRegenPrompt,
+  translatePrompt,
+  HEADING_MAP,
+  SECTIONS,
+  SECTIONS_EN,
+  normalizeKind,
+} from "@/lib/prompts";
+import { validateByKind, Check } from "@/lib/validate";
 import { uuid } from "@/lib/crypto";
 import { eq, desc } from "drizzle-orm";
 
@@ -42,8 +51,9 @@ export async function saveVersion(opts: {
   promptTokens?: number | null;
   completionTokens?: number | null;
   sourceProjectName?: string | null;
-  /** pra-hitung validasi (mis. PRD perubahan pakai validateChangePrd) — bila diabaikan, validatePrd dipakai */
-  checks?: { key: string; status: string; detail: Record<string, unknown> }[];
+  kind?: string | null;
+  /** pra-hitung validasi (opsional) — bila diabaikan, otomatis pakai validateByKind sesuai kind proyek */
+  checks?: Check[];
 }) {
   const versionNo = await nextVersionNo(opts.projectId);
   const id = uuid();
@@ -62,7 +72,18 @@ export async function saveVersion(opts: {
       completionTokens: opts.completionTokens ?? null,
     })
     .run();
-  const checks = opts.checks ?? validatePrd(opts.contentMd, opts.language, opts.sourceProjectName ?? null);
+
+  let checks = opts.checks;
+  if (!checks) {
+    const proj = db.select({ meta: projects.meta, sourceProjectId: projects.sourceProjectId }).from(projects).where(eq(projects.id, opts.projectId)).get();
+    const kind = normalizeKind(opts.kind ?? proj?.meta?.kind);
+    let srcName = opts.sourceProjectName ?? null;
+    if (!srcName && kind === "new" && proj?.sourceProjectId) {
+      srcName = db.select({ name: projects.name }).from(projects).where(eq(projects.id, proj.sourceProjectId)).get()?.name ?? null;
+    }
+    checks = validateByKind(opts.contentMd, opts.language, kind, srcName);
+  }
+
   for (const c of checks) {
     db.insert(validationResults)
       .values({ id: uuid(), prdVersionId: id, checkKey: c.key, status: c.status, detail: c.detail })
