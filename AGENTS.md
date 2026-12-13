@@ -19,6 +19,7 @@ Dokumen ini adalah kontrak mekanis untuk coding agent (Cursor, Claude Code, Code
 - `src/lib/tasks.ts` — generator `tasks.md` deterministik dari PRD aktif.
 - `src/app/api/**` — Route Handlers Next.js.
 - `src/components/**` — `MarkdownPreview.tsx` (Mermaid `securityLevel: "strict"`), `QuestionModal.tsx`.
+- `docs/**` — riset pasar (`research/prd-market-research.md`) & audit kode (`audit/code-audit.md`); bukan kode, diperbarui saat ada riset/audit baru.
 
 ## 3. Kontrak Penting (Wajib Dipatuhi)
 1. **DB & Versioning**:
@@ -41,3 +42,5 @@ npx tsc --noEmit
 npm run lint
 npm run build
 ```
+
+**PENTING**: `npm run build` menimpa `.next` — jangan dijalankan selagi `npm run dev` berjalan. Matikan dev server dulu (atau cukup `tsc` + `lint` saat dev), lalu build, lalu hapus `.next` dan nyalakan dev lagi. Melanggar ini membuat dev server crash `Cannot find module './N.js'`.

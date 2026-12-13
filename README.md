@@ -22,6 +22,20 @@ Streaming real-time (SSE) dengan struktur terkunci: Ringkasan Eksekutif → Masa
 - **Validasi otomatis** setiap versi: kelengkapan 15 section, acceptance criteria terukur, kebocoran konteks proyek referensi (untuk clone), dsb.
 - **Tab 🧠 Thinking**: alasan/reasoning model ditampilkan live saat streaming
 
+### 🌳 PRD untuk aplikasi existing (fitur baru / perubahan) + Recon repo
+PRDForge tidak hanya untuk ide baru. Dua kind khusus untuk produk yang sudah jalan:
+- **kind `feature`** (11 section) — PRD penambahan fitur/modul yang menyatu dengan produk induk (skema data, API, UI, kontrak "Wajib Tidak Berubah")
+- **kind `change`** (9 section) — PRD perubahan relatif terhadap produk existing
+- **Parent context** otomatis: PRD produk induk (proyek referensi) disuntik ke setiap generate, jadi hasilnya selaras dengan sistem yang sudah ada
+- **Import kontrak repo** — baca AGENTS.md/CLAUDE.md + docs/*.md dari path/URL repo → jadi `contractNote` yang ikut ke setiap generate (dibungkus `<repo_contract_data>`)
+- **Recon repo** (`src/lib/recon.ts`) — recon 2-pass deterministik: scan struktur repo → AI pilih file yang relevan dengan ide → baca file. Hasilnya context pack kondisi aktual yang ikut klarifikasi & generate (dibungkus `<untrusted_repo_context>`; denylist blokir `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*credentials*`, `*secret*`)
+
+### 📋 tasks.md untuk coding agent
+Export checklist berurutan dari PRD aktif (generator deterministik `src/lib/tasks.ts`) — format siap-tempel untuk Cursor / Claude Code / Spec Kit.
+
+### 🧭 Tab 💡 Ide di workspace
+Prompt utama (`idea_raw`) yang jadi dasar proyek selalu bisa dibaca utuh di tab panel utama — bukan hanya snippet 140 karakter di dashboard. Ada tombol copy.
+
 ### 🔁 Pertanyaan Terbuka → revisi konvergen
 Section 15 PRD berisi keputusan yang belum bisa diasumsikan. PRDForge menjadikannya alur kerja:
 1. Kartu **"Pertanyaan Terbuka dari PRD vN"** muncul di sidebar
@@ -49,8 +63,9 @@ Setelah PRD matang, PRDForge meneruskan hasilnya ke tahap eksekusi:
 
 ### 🗂 Lainnya
 - Dashboard proyek: pencarian, filter status, hapus dengan konfirmasi dua langkah
-- Export markdown: polos atau **siap-commit** (`PRD.md` + frontmatter metadata)
+- Export markdown: polos, **siap-commit** (`PRD.md` + frontmatter metadata), atau **tasks.md** (agent checklist)
 - Settings: kredensial LLM **terenkripsi** di database, override master prompt, test koneksi, **dropdown model dari gateway** (ambil live `/v1/models`, cache 5 menit) dan kontrol **Reasoning Effort** (Default/Low/Medium/High — dikirim sebagai `reasoning_effort`)
+- **Model unlisted** — model yang tidak terdaftar di `/v1/models` tapi dirouting gateway tetap bisa dipilih: ketik di pencarian dropdown, klik "Gunakan … sebagai model custom (unlisted)"
 - Regenerasi satu section dengan instruksi khusus tanpa menyentuh section lain
 
 ---
@@ -96,7 +111,7 @@ node -e "new (require('better-sqlite3'))(':memory:').exec('select 1'); console.l
 | Field | Fungsi |
 |---|---|
 | Base URL + API Key | Koneksi gateway OpenAI-compatible; key disimpan terenkripsi AES-256-GCM |
-| Model default | Input teks dengan **autocomplete dari gateway** (`GET /v1/models`, cache 5 menit) — tombol ↻ memuat ulang |
+| Model default | Input teks dengan **autocomplete dari gateway** (`GET /v1/models`, cache 5 menit) — tombol ▼ memuat ulang; model unlisted bisa di-set lewat tombol "model custom" saat pencarian kosong |
 | Reasoning Effort | Default / Low / Medium / High — dikirim sebagai `reasoning_effort` ke semua panggilan LLM; kosong (Default) = parameter tidak dikirim |
 | Bahasa output default | Pilihan awal form proyek baru |
 | Master Prompt override | Ganti template master prompt bila perlu |
@@ -116,7 +131,9 @@ src/
 │       ├── llm-models/               # daftar model gateway (cache 5 menit)
 │       ├── settings/                 # GET/PUT settings + POST test koneksi
 │       └── projects/[slug]/
-│           ├── generate/             # SSE streaming + auto-continue
+│           ├── generate/             # SSE streaming + auto-continue (+ parent/repo/contract context)
+│           ├── import-contract/      # ambil kontrak dari repo (AGENTS.md/CLAUDE.md/docs)
+│           ├── recon/                # recon 2-pass repo (tree → AI pilih file → baca)
 │           ├── clarify → clarifications/ # generate & simpan jawaban klarifikasi
 │           ├── open-questions/options/   # opsionalisasi pertanyaan section 15
 │           ├── revise/               # revisi PRD dari jawaban pertanyaan terbuka
@@ -125,10 +142,14 @@ src/
 │           ├── translate/  sections/regenerate/  prd/  versions/  export/
 │           └── route.ts              # CRUD proyek (GET/PATCH/DELETE)
 ├── lib/
-│   ├── prompts.ts                    # master prompt, revise, translate, design, agent prompt.
+│   ├── prompts.ts                    # master prompt (new/feature/change), revise, translate, design, agent prompt
 │   ├── generator.ts                  # saveVersion + validasi per versi
 │   ├── validate.ts                   # 8+ pemeriksaan kualitas PRD
 │   ├── llm.ts                        # koneksi LLM + retry reasoning-budget
+│   ├── sse.ts                        # helper SSE shared (pumpStream, autoContinueDoc, formatChecks)
+│   ├── session.ts                    # token sesi HMAC-SHA256
+│   ├── tasks.ts                      # generator tasks.md deterministik dari PRD aktif
+│   ├── recon.ts                      # recon repo 2-pass + secret denylist
 │   ├── normalize.ts                  # normalisasi opsi (tepat 1 ★ per choice)
 │   ├── db/schema.ts                  # Drizzle: projects (+design_md), prd_versions,
 │   │                                 # clarifications, validation_results, settings
@@ -170,7 +191,10 @@ Setiap versi PRD melewati pemeriksaan (`src/lib/validate.ts`):
 - **Agent Prompt** — `GET /api/projects/[slug]/agent-prompt` (JSON; `?mode=raw` → download `.txt`); komposisi murni tanpa LLM.
 - **Reasoning Effort global** — kolom `reasoning_effort` di tabel `settings`; dikirim sebagai `reasoning_effort` ke semua panggilan LLM (generate, revise, translate, regenerate section, klarifikasi, DESIGN.md, test koneksi) termasuk auto-continue. Kosong = parameter tidak dikirim.
 - **max_tokens streaming 179200** (generate/revise/translate; 175k dalam kelipatan biner 175 × 1024, bukan 175000 desimal) — meminimalkan auto-continue yang memicu thinking ulang. Bisa diubah di Settings ("Max token respons", clamp 1024–200000).
-- **Model list dari gateway** — `GET /api/llm-models` memproyeksikan `GET {baseUrl}/models` (cache 5 menit) untuk autocomplete model di Settings.
+- **Model list dari gateway** — `GET /api/llm-models` memproyeksikan `GET {baseUrl}/models` (cache 5 menit) untuk autocomplete model di Settings; fallback "model custom (unlisted)" untuk model yang dirouting tapi tidak terdaftar.
+- **Import kontrak + recon repo** — `POST /api/projects/[slug]/import-contract` (baca AGENTS.md/CLAUDE.md/docs → `contractNote`) dan `POST /api/projects/[slug]/recon` (context pack 2-pass, denylist file sensitif). Keduanya diinjeksi ke generate/klarifikasi sebagai `<repo_contract_data>` / `<untrusted_repo_context>`.
+- **Kind feature/change** — PRD penambahan fitur (11 section) & perubahan (9 section) dengan parent context dari proyek induk; ekspor **tasks.md** deterministik.
+- **Dokumen riset & audit** — `docs/research/prd-market-research.md` (benchmark kompetitor PRD generator) dan `docs/audit/code-audit.md` (temuan audit + status).
 
 ## Lisensi
 
