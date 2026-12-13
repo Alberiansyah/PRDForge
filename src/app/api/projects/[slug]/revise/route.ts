@@ -4,51 +4,10 @@ import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { saveVersion, latestVersion, revisePrompt } from "@/lib/generator";
-import { normalizeKind, sectionCountFor, PrdKind } from "@/lib/prompts";
+import { normalizeKind, sectionCountFor } from "@/lib/prompts";
+import { autoContinueDoc, formatChecks, pumpStream } from "@/lib/sse";
 
 export const maxDuration = 600;
-
-function docComplete(md: string, kind: PrdKind): boolean {
-  const target = sectionCountFor(kind);
-  const heads = Array.from(md.matchAll(/^##\s+(\d+)\./gm)).map((m) => Number(m[1]));
-  if (heads.length < target) return false;
-  const sorted = Array.from(new Set(heads)).sort((a, b) => a - b);
-  return sorted.length >= target && sorted[0] === 1 && sorted[target - 1] === target;
-}
-
-/** Baca stream OpenAI-compatible → kumpulkan content + usage. */
-async function pumpStream(
-  upstream: Response,
-  onDelta: (text: string) => void,
-  onThinking?: (text: string) => void
-): Promise<{ content: string; usage: { prompt_tokens?: number; completion_tokens?: number } | null }> {
-  const dec = new TextDecoder();
-  let buf = "";
-  let content = "";
-  let usage: { prompt_tokens?: number; completion_tokens?: number } | null = null;
-  for await (const chunk of upstream.body as unknown as AsyncIterable<Uint8Array>) {
-    buf += dec.decode(chunk, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i).trim();
-      buf = buf.slice(i + 1);
-      if (!line.startsWith("data:")) continue;
-      const payload = line.slice(5).trim();
-      if (payload === "[DONE]") continue;
-      try {
-        const json = JSON.parse(payload);
-        if (json.usage) usage = json.usage;
-        const delta = json.choices?.[0]?.delta;
-        if (delta?.reasoning_content) onThinking?.(delta.reasoning_content);
-        if (delta?.content) {
-          content += delta.content;
-          onDelta(delta.content);
-        }
-      } catch {}
-    }
-  }
-  return { content, usage };
-}
 
 export async function POST(req: NextRequest, ctx: { params: { slug: string } }) {
   const project = db.select().from(projects).where(eq(projects.slug, ctx.params.slug)).get();
@@ -97,51 +56,24 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
         controller.enqueue(
           encoder.encode(`data: ${JSON.stringify({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: cfg.maxTokens })}\n\n`)
         );
-        let result = await pumpStream(upstream as Response, (t) => {
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "content", text: t })}\n\n`));
-        }, thinkEvt);
-        let content = result.content;
-        let totalUsage = result.usage;
+        const initial = await pumpStream(
+          upstream as Response,
+          (t) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "content", text: t })}\n\n`)),
+          (m) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "warn", message: m })}\n\n`)),
+          thinkEvt
+        );
 
-        let continuations = 0;
-        while (!docComplete(content, kind) && continuations < 3 && content.trim().length > 0) {
-          continuations++;
-          controller.enqueue(
-            encoder.encode(`data: ${JSON.stringify({ type: "warn", message: `Dokumen revisi belum utuh — meminta lanjutan #${continuations}…` })}\n\n`)
-          );
-          const tail = content.slice(-1200);
-          const contRes = await fetch(`${cfg.baseUrl}/chat/completions`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
-            body: JSON.stringify({
-              model: cfg.model,
-              ...reasoningField(cfg),
-              stream: true,
-              max_tokens: cfg.maxTokens,
-              messages: [
-                { role: "system", content: system },
-                { role: "user", content: user },
-                { role: "assistant", content: tail },
-                { role: "user", content: `Lanjutkan TEPAT dari titik output berhenti — jangan ulangi teks apa pun. Lanjutkan dokumen hingga section ${targetCount} selesai.` },
-              ],
-            }),
-          }).catch((e) => e);
-          if (contRes instanceof Error || !contRes.ok) break;
-          result = await pumpStream(contRes as Response, (t) => {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "content", text: t })}\n\n`));
-          }, thinkEvt);
-          const add = result.content.replace(/^\s*\n+/, "");
-          content = content.replace(/\s+$/, "") + "\n\n" + add;
-          if (totalUsage && result.usage) {
-            totalUsage = {
-              prompt_tokens: (totalUsage.prompt_tokens ?? 0) + (result.usage.prompt_tokens ?? 0),
-              completion_tokens: (totalUsage.completion_tokens ?? 0) + (result.usage.completion_tokens ?? 0),
-            };
-          } else if (result.usage) {
-            totalUsage = result.usage;
-          }
-        }
-        content = content.trim();
+        const cont = await autoContinueDoc({
+          initial,
+          kind,
+          system,
+          userPrompt: user,
+          initialCfg: cfg,
+          controller,
+          encoder,
+          label: "Dokumen revisi",
+        });
+        const content = cont.content.trim();
         if (!content) throw new Error("Model tidak menghasilkan dokumen");
         const saved = await saveVersion({
           projectId: project.id,
@@ -149,14 +81,14 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
           language: src.language,
           trigger: "revise",
           triggerDetail: `${answers.length} jawaban pertanyaan terbuka`,
-          model: cfg.model,
+          model: cont.cfg.model,
           kind,
-          promptTokens: totalUsage?.prompt_tokens ?? null,
-          completionTokens: totalUsage?.completion_tokens ?? null,
+          promptTokens: cont.usage?.prompt_tokens ?? null,
+          completionTokens: cont.usage?.completion_tokens ?? null,
         });
         controller.enqueue(
           encoder.encode(
-            `data: ${JSON.stringify({ type: "done", version_no: saved.versionNo, language: src.language, validations: saved.checks })}\n\n`
+            `data: ${JSON.stringify({ type: "done", version_no: saved.versionNo, language: src.language, validations: formatChecks(saved.checks) })}\n\n`
           )
         );
       } catch (err) {

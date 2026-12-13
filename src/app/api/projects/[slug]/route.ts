@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { projects, prdVersions, validationResults, clarifications } from "@/lib/db/schema";
 import { eq, desc } from "drizzle-orm";
+import { computePrdMetrics } from "@/lib/validate";
 
 async function findProject(slug: string) {
   return db.select().from(projects).where(eq(projects.slug, slug)).get() ?? null;
@@ -32,6 +33,7 @@ export async function GET(_req: NextRequest, ctx: { params: { slug: string } }) 
       created_at: latest.createdAt,
       trigger: latest.trigger,
       validations: vals.map((v) => ({ check_key: v.checkKey, status: v.status, detail: v.detail })),
+      metrics: computePrdMetrics(latest.contentMd, latest.language),
     };
   }
 
@@ -76,7 +78,20 @@ export async function PATCH(req: NextRequest, ctx: { params: { slug: string } })
     }
     patch.status = body.status;
   }
-  if (body.meta !== undefined) patch.meta = body.meta;
+  if (body.meta !== undefined) {
+    if (!body.meta || typeof body.meta !== "object" || Array.isArray(body.meta)) {
+      return NextResponse.json({ error: "meta harus berupa object" }, { status: 400 });
+    }
+    const incoming = body.meta as Record<string, unknown>;
+    const merged = { ...(project.meta ?? {}) } as Record<string, unknown>;
+    for (const k of ["targetUser", "platform", "notes", "contractNote", "designPreset"]) {
+      if (typeof incoming[k] === "string") merged[k] = incoming[k];
+    }
+    if (incoming.kind === "new" || incoming.kind === "feature" || incoming.kind === "change") {
+      merged.kind = incoming.kind;
+    }
+    patch.meta = merged;
+  }
   db.update(projects).set(patch).where(eq(projects.id, project.id)).run();
   const row = await findProject(ctx.params.slug);
   return NextResponse.json({

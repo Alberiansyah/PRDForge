@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { makeSessionToken } from "@/lib/session";
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
@@ -8,7 +9,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Password salah" }, { status: 401 });
   }
   const res = NextResponse.json({ ok: true });
-  res.cookies.set("forge_session", Buffer.from(`forge:${password}:v1`).toString("base64url"), {
+  const token = await makeSessionToken(password);
+  res.cookies.set("forge_session", token, {
     httpOnly: true,
     sameSite: "lax",
     maxAge: 60 * 60 * 24 * 30,

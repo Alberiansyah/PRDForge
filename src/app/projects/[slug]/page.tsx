@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import MarkdownPreview from "@/components/MarkdownPreview";
+import QuestionModal, { isQuestionAnswered, type QuestionModalItem } from "@/components/QuestionModal";
 import { DESIGN_PRESETS, normalizeKind } from "@/lib/prompts";
 
 interface Validation {
@@ -50,12 +51,6 @@ const TRIGGER_LABEL: Record<string, string> = {
   import: "import",
 };
 
-/** Jawaban dianggap isi bila ada teks selain placeholder "Lainnya:" kosong. */
-function isAnswered(a: string | null): boolean {
-  const t = (a ?? "").trim();
-  return Boolean(t) && t !== "Lainnya:";
-}
-
 export default function Workspace() {
   const params = useParams<{ slug: string }>();
   const slug = params.slug;
@@ -66,6 +61,7 @@ export default function Workspace() {
     status: string;
     output_language: string;
     slug: string;
+    idea_raw?: string;
     meta?: { targetUser?: string; platform?: string; contractNote?: string; kind?: "new" | "feature" | "change"; designPreset?: string };
     repo_path?: string | null;
     repo_context_at?: number | null;
@@ -77,11 +73,18 @@ export default function Workspace() {
   const [prdVersion, setPrdVersion] = useState<number | null>(null);
   const [prdLang, setPrdLang] = useState<string>("id");
   const [validations, setValidations] = useState<Validation[]>([]);
+  const [prdMetrics, setPrdMetrics] = useState<{
+    testabilityRatio: number;
+    ambiguityIndex: number;
+    nonGoalCoverage: boolean;
+    executableChecksCount: number;
+    qualityScore: number;
+  } | null>(null);
   const [versions, setVersions] = useState<VersionItem[]>([]);
   const [clarifications, setClarifications] = useState<ClarItem[]>([]);
   const [status, setStatus] = useState("");
   const [streaming, setStreaming] = useState(false);
-  const [tab, setTab] = useState<"preview" | "edit" | "design" | "versions" | "diff" | "think">("preview");
+  const [tab, setTab] = useState<"preview" | "edit" | "design" | "versions" | "diff" | "think" | "ide">("preview");
   const [diffSel, setDiffSel] = useState<{ v1: number; v2: number }>({ v1: 1, v2: 2 });
   const [diffResult, setDiffResult] = useState<{ line: string; type: string }[] | null>(null);
   const [regenSection, setRegenSection] = useState("");
@@ -144,6 +147,7 @@ export default function Workspace() {
   const [designValidations, setDesignValidations] = useState<{ key: string; status: "pass" | "warning" | "fail"; detail: Record<string, unknown> }[]>([]);
   const [parentDesignAvailable, setParentDesignAvailable] = useState(false);
   const [parentProjectName, setParentProjectName] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const thinkRef = useRef<HTMLDivElement>(null);
@@ -226,9 +230,15 @@ export default function Workspace() {
   }, [slug]);
 
   const loadProject = useCallback(async () => {
-    const res = await fetch(`/api/projects/${slug}`);
-    if (!res.ok) return;
-    const data = await res.json();
+    try {
+      const res = await fetch(`/api/projects/${slug}`);
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setLoadError(d.error ?? `Proyek tidak ditemukan (${res.status})`);
+        return;
+      }
+      setLoadError("");
+      const data = await res.json();
     setProject(data.project);
     setContractNote(data.project.meta?.contractNote ?? "");
     setReconInfo(
@@ -248,6 +258,7 @@ export default function Workspace() {
       setPrdVersion(data.latest_prd.version_no);
       setPrdLang(data.latest_prd.language);
       setValidations(data.latest_prd.validations ?? []);
+      setPrdMetrics(data.latest_prd.metrics ?? null);
     }
     const cl = await fetch(`/api/projects/${slug}/clarifications`).then((r) => r.json());
     setClarifications(cl.items ?? []);
@@ -261,6 +272,9 @@ export default function Workspace() {
     setParentDesignAvailable(Boolean(ds.parent_design_available));
     setParentProjectName(ds.parent_project_name ?? null);
     loadVersions();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Gagal memuat proyek");
+    }
   }, [slug, loadVersions]);
 
   useEffect(() => {
@@ -305,8 +319,6 @@ export default function Workspace() {
   async function streamSSE(endpoint: string, body: object) {
     setStreaming(true);
     setStatus("Menghubungkan…");
-    setContent("");
-    setSavedContent("");
     setThinkText("");
     setThinkOpen(false);
     try {
@@ -323,6 +335,8 @@ export default function Workspace() {
         setStreaming(false);
         return;
       }
+      setContent("");
+      setSavedContent("");
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
@@ -385,10 +399,16 @@ export default function Workspace() {
       if (!done && acc) {
         setStatus("Stream terputus di tengah jalan — teks sejauh ini tetap tersimpan di editor (autosave). Jalankan lagi atau regen section yang hilang.");
         pushToast("error", "Koneksi stream terputus tanpa tanda selesai. Teks sejauh ini tetap ada — jalankan ulang generate atau regen section yang hilang.");
+      } else if (done) {
+        setSavedContent(acc);
       }
-      setSavedContent(acc);
       loadVersions();
-      fetch(`/api/projects/${slug}`).then((r) => r.json()).then((d) => setProject(d.project));
+      fetch(`/api/projects/${slug}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.project) setProject(d.project);
+          if (d?.latest_prd?.metrics) setPrdMetrics(d.latest_prd.metrics);
+        });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setStatus(`Error: ${msg}`);
@@ -424,8 +444,22 @@ export default function Workspace() {
     });
     if (res.ok) {
       const data = await res.json();
+      setSavedContent(content);
+      if (data.version_no) setPrdVersion(data.version_no);
+      if (Array.isArray(data.checks)) {
+        setValidations(
+          data.checks.map((v: { key?: string; check_key?: string; status: "pass" | "warning" | "fail"; detail?: Record<string, unknown> }) => ({
+            check_key: v.check_key ?? v.key ?? "",
+            status: v.status,
+            detail: v.detail ?? {},
+          }))
+        );
+      }
       setStatus(`Versi manual v${data.version_no} tersimpan`);
       loadVersions();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      pushToast("error", data.error ?? `Gagal menyimpan versi (${res.status})`);
     }
   }
 
@@ -445,14 +479,24 @@ export default function Workspace() {
 
   async function saveAnswers() {
     setClarSaving(true);
-    await fetch(`/api/projects/${slug}/clarifications`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        answers: clarifications.map((c) => ({ order_no: c.order_no, answer: c.answer })),
-      }),
-    });
-    setClarSaving(false);
+    try {
+      const res = await fetch(`/api/projects/${slug}/clarifications`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          answers: clarifications.map((c) => ({ order_no: c.order_no, answer: c.answer })),
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        pushToast("error", d.error ?? `Gagal menyimpan jawaban (${res.status})`);
+        return false;
+      }
+      setProject((prev) => (prev && prev.status === "ide" ? { ...prev, status: "klarifikasi" } : prev));
+      return true;
+    } finally {
+      setClarSaving(false);
+    }
   }
 
   /** Kirim jawaban Pertanyaan Terbuka (section 15) → AI merevisi PRD penuh. */
@@ -490,11 +534,16 @@ export default function Workspace() {
 
   async function markFinal() {
     const next = project?.status === "final" ? "draft" : "final";
-    await fetch(`/api/projects/${slug}`, {
+    const res = await fetch(`/api/projects/${slug}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status: next }),
     });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      pushToast("error", d.error ?? `Gagal mengubah status (${res.status})`);
+      return;
+    }
     setProject((prev) => (prev ? { ...prev, status: next } : prev));
     setStatus(next === "final" ? "PRD ditandai Final (edit manual terkunci)" : "Status kembali ke Draft");
   }
@@ -580,13 +629,21 @@ export default function Workspace() {
   const designDirty = designMd !== savedDesignMd;
   const projectKind = normalizeKind(project?.meta?.kind);
 
+  if (loadError)
+    return (
+      <main className="min-h-screen p-6 flex flex-col items-center justify-center gap-3 text-center">
+        <p className="text-sm text-[color:var(--red)]">{loadError}</p>
+        <Link href="/" className="pf-btn text-xs">← Kembali ke Dashboard</Link>
+      </main>
+    );
+
   if (!project)
     return (
       <main className="min-h-screen p-6 text-[color:var(--muted)] text-sm">Memuat…</main>
     );
 
   const sections = Array.from(content.matchAll(/^##\s+\d+\.\s+(.+)$/gm)).map((m) => m[1]);
-  const answered = clarifications.filter((c) => isAnswered(c.answer)).length;
+  const answered = clarifications.filter((c) => isQuestionAnswered(c.answer)).length;
 
   return (
     <main className="min-h-screen">
@@ -712,6 +769,7 @@ export default function Workspace() {
                 ["design", `🎨 DESIGN.md${hasDesign ? " ✓" : ""}`],
                 ["versions", `🕘 Versi (${versions.length})`],
                 ["diff", "⇄ Diff"],
+                ...(project.idea_raw ? [["ide", "💡 Ide"] as const] : []),
                 ...(thinkText ? [["think", `🧠 Thinking (${(thinkText.length / 1000).toFixed(1)}k)`] as const] : []),
               ] as const).map(([k, label]) => (
                 <button
@@ -738,6 +796,27 @@ export default function Workspace() {
                   ) : (
                     <p className="text-xs text-[color:var(--muted)]">Belum ada thinking — muncul saat AI menjalankan generate/revisi/translate.</p>
                   )}
+                </div>
+              )}
+              {tab === "ide" && (
+                <div className="p-4 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-[color:var(--muted)]">
+                      Prompt utama yang jadi dasar proyek ini ({(project.idea_raw ?? "").length.toLocaleString("id-ID")} karakter) — dipakai utuh saat klarifikasi &amp; generate.
+                    </span>
+                    <button
+                      onClick={() => navigator.clipboard.writeText(project.idea_raw ?? "").then(() => setStatus("Ide utama disalin"))}
+                      className="pf-btn text-xs ml-auto"
+                    >
+                      📋 Copy
+                    </button>
+                  </div>
+                  <pre
+                    className="whitespace-pre-wrap break-words rounded-lg p-4 font-mono text-xs leading-relaxed"
+                    style={{ background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--text)" }}
+                  >
+                    {project.idea_raw}
+                  </pre>
                 </div>
               )}
               {tab === "preview" && (
@@ -931,6 +1010,19 @@ export default function Workspace() {
                 <button onClick={() => exportCommit(true)} disabled={!content} className="pf-btn pf-btn-primary w-full text-xs">
                   ⬇ PRD.md (siap-commit + frontmatter)
                 </button>
+                <button
+                  onClick={() => {
+                    const a = document.createElement("a");
+                    a.href = `/api/projects/${slug}/export?mode=tasks`;
+                    a.download = `tasks-${project.slug}.md`;
+                    a.click();
+                  }}
+                  disabled={!content}
+                  className="pf-btn w-full text-xs"
+                  title="Ekspor checklist berurutan tasks.md untuk Cursor / Claude Code / Spec Kit"
+                >
+                  ⬇ tasks.md (agent checklist)
+                </button>
               </div>
               {sections.length > 0 && (
                 <details className="mt-3">
@@ -956,8 +1048,7 @@ export default function Workspace() {
               )}
             </div>
 
-            {/* agent prompt — PRD + DESIGN.md + aturan anti-slop untuk agentic coding AI */}
-            {content && (
+            {/* konteks kontrak repo & recon — selalu tersedia bahkan sebelum PRD pertama digenerate */}
             <div className="pf-card p-4">
               <h2 className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)] mb-3">Konteks kontrak repo (untuk clone/generate)</h2>
               <p className="text-xs text-[color:var(--muted)] mb-2 leading-relaxed">
@@ -1088,7 +1179,6 @@ export default function Workspace() {
                 )}
               </div>
             </div>
-            )}
 
             {content && (
               <div className="pf-card p-4">
@@ -1236,7 +1326,39 @@ export default function Workspace() {
             {/* validasi */}
             {validations.length > 0 && (
               <div className="pf-card p-4">
-                <h2 className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)] mb-3">Validasi Kualitas</h2>
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted)]">Validasi Kualitas</h2>
+                  {prdMetrics && (
+                    <span
+                      className={`pf-chip !border-0 font-bold tabular-nums ${
+                        prdMetrics.qualityScore >= 80
+                          ? "bg-[rgba(16,185,129,0.15)] text-[color:var(--green)]"
+                          : prdMetrics.qualityScore >= 55
+                            ? "bg-[rgba(245,158,11,0.15)] text-[color:var(--amber)]"
+                            : "bg-[rgba(239,68,68,0.15)] text-[color:var(--red)]"
+                      }`}
+                      title={`Testability: ${prdMetrics.testabilityRatio}% · Ambiguity: ${prdMetrics.ambiguityIndex}% · Checks: ${prdMetrics.executableChecksCount}`}
+                    >
+                      Skor {prdMetrics.qualityScore}/100
+                    </span>
+                  )}
+                </div>
+                {prdMetrics && (
+                  <div className="grid grid-cols-3 gap-1.5 mb-3 text-center">
+                    <div className="rounded px-2 py-1.5" style={{ background: "var(--surface-2)" }}>
+                      <div className="text-[10px] text-[color:var(--muted)]">Testability</div>
+                      <div className="text-xs font-semibold tabular-nums">{prdMetrics.testabilityRatio}%</div>
+                    </div>
+                    <div className="rounded px-2 py-1.5" style={{ background: "var(--surface-2)" }}>
+                      <div className="text-[10px] text-[color:var(--muted)]">Ambiguity</div>
+                      <div className="text-xs font-semibold tabular-nums">{prdMetrics.ambiguityIndex}%</div>
+                    </div>
+                    <div className="rounded px-2 py-1.5" style={{ background: "var(--surface-2)" }}>
+                      <div className="text-[10px] text-[color:var(--muted)]">Checks</div>
+                      <div className="text-xs font-semibold tabular-nums">{prdMetrics.executableChecksCount}</div>
+                    </div>
+                  </div>
+                )}
                 <div className="space-y-1.5">
                   {validations.map((v) => (
                     <div key={v.check_key} className="flex items-start gap-2 text-xs" title={JSON.stringify(v.detail)}>
@@ -1281,363 +1403,60 @@ export default function Workspace() {
 
       {/* ===== modal pertanyaan terbuka ===== */}
       {openQOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
-          style={{ background: "rgba(0,0,0,0.7)", backdropFilter: "blur(4px)" }}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setOpenQOpen(false);
-          }}
-        >
-          <div className="pf-card w-full max-w-3xl flex flex-col overflow-hidden" style={{ maxHeight: "92vh", boxShadow: "0 24px 80px rgba(0,0,0,0.6)" }}>
-            <div className="flex items-center gap-3 px-6 py-4 border-b shrink-0" style={{ borderColor: "var(--border)" }}>
-              <div>
-                <h2 className="text-base font-bold">Jawab Pertanyaan Terbuka</h2>
-                <p className="text-xs text-[color:var(--muted)]">
-                  Dari section {openQSectionNo ?? 15} PRD aktif. Kosong = AI memutuskan sendiri dengan asumsi paling aman ([asumsi]).
-                </p>
-              </div>
-              <button onClick={() => setOpenQOpen(false)} className="pf-btn pf-btn-ghost ml-auto px-2 text-lg" title="Tutup (Esc)">✕</button>
-            </div>
-            <div className="flex-1 min-h-0 overflow-auto px-6 py-4 space-y-5">
-              {openQLoading && (
-                <div className="flex flex-col items-center justify-center py-12 gap-3 text-[color:var(--muted)]">
-                  <span className="animate-spin text-2xl">◌</span>
-                  <p className="text-sm">AI menyiapkan pilihan jawaban…</p>
-                </div>
-              )}
-              {!openQLoading && openQError && (
-                <p className="text-xs rounded-lg px-3 py-2 mb-1" style={{ background: "rgba(239,68,68,0.08)", color: "var(--amber)" }}>
-                  {openQError} — lanjutkan dengan jawaban manual di bawah.
-                </p>
-              )}
-              {!openQLoading &&
-                (openQItems ?? []).map((q) => {
-                  const setAnswer = (v: string | null) =>
-                    setOpenQItems((prev) => prev ? prev.map((x) => (x.no === q.no ? { ...x, answer: v } : x)) : prev);
-                  const isOther = q.answer !== null && q.answer !== "" && !q.options.some((o) => o.label === q.answer);
-                  const selectedMulti = (q.answer ?? "").split(" | ").filter(Boolean);
-                  const done = isAnswered(q.answer);
-                  return (
-                    <div
-                      key={q.no}
-                      className="rounded-xl p-4 border transition-colors"
-                      style={{
-                        background: done ? "rgba(16,185,129,0.04)" : "var(--surface-2)",
-                        borderColor: done ? "rgba(16,185,129,0.25)" : "var(--border)",
-                      }}
-                    >
-                      <div className="flex items-start gap-3 mb-1">
-                        <span
-                          className="shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold mt-0.5"
-                          style={{ background: done ? "var(--green)" : "#2b2b38", color: done ? "#fff" : "var(--muted)" }}
-                        >
-                          {done ? "✓" : q.no}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold leading-relaxed">{q.question}</p>
-                          {q.context_note && <p className="text-xs text-[color:var(--muted)] mt-1 leading-relaxed">{q.context_note}</p>}
-                        </div>
-                        {q.type !== "text" && (
-                          <span className="pf-chip shrink-0 ml-auto" title={q.type === "choice" ? "Pilih satu" : "Boleh pilih beberapa"}>
-                            {q.type === "choice" ? "pilih 1" : "pilih beberapa"}
-                          </span>
-                        )}
-                      </div>
-
-                      {q.options.length > 0 && (
-                        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {q.options.map((o) => {
-                            const checked = q.type === "multi" ? selectedMulti.includes(o.label) : q.answer === o.label;
-                            return (
-                              <button
-                                key={o.label}
-                                type="button"
-                                onClick={() => {
-                                  if (q.type === "multi") {
-                                    const next = checked ? selectedMulti.filter((x) => x !== o.label) : [...selectedMulti, o.label];
-                                    setAnswer(next.join(" | "));
-                                  } else {
-                                    setAnswer(checked ? "" : o.label);
-                                  }
-                                }}
-                                className="text-left rounded-lg px-3 py-2.5 border text-sm transition-all flex items-start gap-2"
-                                style={{
-                                  borderColor: checked ? "var(--accent)" : "var(--border)",
-                                  background: checked ? "rgba(99,102,241,0.12)" : "var(--surface)",
-                                  boxShadow: checked ? "0 0 0 1px var(--accent)" : "none",
-                                }}
-                              >
-                                <span className="shrink-0 mt-0.5 w-4 flex justify-center" style={{ color: checked ? "var(--accent-hover)" : "var(--muted)" }}>
-                                  {q.type === "multi" ? (checked ? "☑" : "☐") : checked ? "●" : "○"}
-                                </span>
-                                <span className="min-w-0">
-                                  {o.recommended && (
-                                    <span className="text-[color:var(--amber)] mr-1" title="Rekomendasi AI — pilihan paling aman">★</span>
-                                  )}
-                                  {o.label}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {q.options.length > 0 && (
-                        <div className="mt-2">
-                          <button
-                            type="button"
-                            onClick={() => setAnswer(isOther ? "" : "Lainnya: ")}
-                            className="text-xs rounded-lg px-3 py-2 border border-dashed transition-colors flex items-center gap-2"
-                            style={{
-                              borderColor: isOther ? "var(--accent)" : "var(--border)",
-                              color: isOther ? "var(--text)" : "var(--muted)",
-                              background: isOther ? "rgba(99,102,241,0.08)" : "transparent",
-                            }}
-                          >
-                            <span style={{ color: isOther ? "var(--accent-hover)" : "var(--muted)" }}>{isOther ? "●" : "○"}</span>
-                            ✎ Lainnya — tulis sendiri
-                          </button>
-                          {isOther && (
-                            <input
-                              value={(q.answer ?? "").replace(/^Lainnya:\s*/, "")}
-                              onChange={(e) => setAnswer(`Lainnya: ${e.target.value}`)}
-                              autoFocus
-                              placeholder="mis. hybrid — web dulu, mobile menyusul…"
-                              className="pf-input mt-2"
-                            />
-                          )}
-                        </div>
-                      )}
-
-                      {q.options.length === 0 && (
-                        <textarea
-                          value={q.answer ?? ""}
-                          onChange={(e) => setAnswer(e.target.value)}
-                          rows={2}
-                          placeholder="Ketik jawaban — kosong = AI memakai [asumsi]"
-                          className="pf-input mt-3"
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-            </div>
-            <div className="flex items-center gap-3 px-6 py-4 border-t shrink-0" style={{ borderColor: "var(--border)" }}>
-              <p className="text-xs text-[color:var(--muted)]">★ = rekomendasi AI · kosong = [asumsi]</p>
-              <div className="ml-auto flex gap-2">
-                <button onClick={() => setOpenQOpen(false)} className="pf-btn text-sm">Tutup</button>
-                <button onClick={submitOpenAnswers} disabled={streaming || openQLoading} className="pf-btn pf-btn-primary text-sm">
-                  {streaming ? "Sedang revisi…" : `Revisi PRD (${(openQItems ?? []).length} jawaban)`}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <QuestionModal
+          title="Jawab Pertanyaan Terbuka"
+          subtitle={`Dari section ${openQSectionNo ?? 15} PRD aktif. Kosong = AI memutuskan sendiri dengan asumsi paling aman ([asumsi]).`}
+          items={openQItems ?? []}
+          loading={openQLoading}
+          error={openQError}
+          saving={streaming}
+          submitLabel={streaming ? "Sedang revisi…" : `Revisi PRD (${(openQItems ?? []).length} jawaban)`}
+          footerHint="★ = rekomendasi AI · kosong = [asumsi]"
+          onChange={(updated: QuestionModalItem[]) => setOpenQItems(updated)}
+          onClose={() => setOpenQOpen(false)}
+          onSubmit={submitOpenAnswers}
+        />
       )}
 
       {/* ===== modal klarifikasi ===== */}
       {clarOpen && (
-        <ClarificationModal
-          items={clarifications}
+        <QuestionModal
+          title="Klarifikasi Sebelum Generate"
+          subtitle="Jawab yang tahu — sisanya kosongkan, AI akan pakai [asumsi] dan menandainya di PRD."
+          items={clarifications.map((c) => ({
+            no: c.order_no,
+            question: c.question,
+            context_note: c.context_note,
+            type: c.type,
+            options: c.options,
+            answer: c.answer,
+          }))}
           saving={clarSaving}
-          onChange={(items) => setClarifications(items)}
+          showProgress
+          submitLabel={clarSaving ? "Menyimpan…" : `Simpan & Tutup (${answered}/${clarifications.length})`}
+          footerHint="★ = rekomendasi AI · kosong = [asumsi] bertanda di PRD"
+          onChange={(updated: QuestionModalItem[]) =>
+            setClarifications(
+              updated.map((u) => ({
+                order_no: u.no,
+                question: u.question,
+                context_note: u.context_note,
+                type: u.type,
+                options: u.options,
+                answer: u.answer,
+              }))
+            )
+          }
           onClose={() => setClarOpen(false)}
-          onSave={async () => {
-            await saveAnswers();
-            setClarOpen(false);
-            setStatus("Jawaban klarifikasi tersimpan");
+          onSubmit={async () => {
+            const ok = await saveAnswers();
+            if (ok) {
+              setClarOpen(false);
+              setStatus("Jawaban klarifikasi tersimpan");
+            }
           }}
         />
       )}
     </main>
-  );
-}
-
-/* ================= Modal Klarifikasi ================= */
-
-function ClarificationModal({
-  items,
-  saving,
-  onChange,
-  onClose,
-  onSave,
-}: {
-  items: ClarItem[];
-  saving: boolean;
-  onChange: (items: ClarItem[]) => void;
-  onClose: () => void;
-  onSave: () => void;
-}) {
-  const answered = items.filter((c) => isAnswered(c.answer)).length;
-  const setAnswer = (orderNo: number, v: string) =>
-    onChange(items.map((x) => (x.order_no === orderNo ? { ...x, answer: v } : x)));
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
-      style={{ background: "rgba(0,0,0,0.7)", backdropFilter: "blur(4px)" }}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div
-        className="pf-card w-full max-w-3xl flex flex-col overflow-hidden"
-        style={{ maxHeight: "92vh", boxShadow: "0 24px 80px rgba(0,0,0,0.6)" }}
-      >
-        {/* header */}
-        <div className="flex items-center gap-3 px-6 py-4 border-b shrink-0" style={{ borderColor: "var(--border)" }}>
-          <div>
-            <h2 className="text-base font-bold">Klarifikasi Sebelum Generate</h2>
-            <p className="text-xs text-[color:var(--muted)]">
-              Jawab yang tahu — sisanya kosongkan, AI akan pakai [asumsi] dan menandainya di PRD.
-            </p>
-          </div>
-          <button onClick={onClose} className="pf-btn pf-btn-ghost ml-auto px-2 text-lg" title="Tutup (Esc)">✕</button>
-        </div>
-
-        {/* progress */}
-        <div className="px-6 pt-4 shrink-0">
-          <div className="flex items-center gap-3 mb-2">
-            <div className="pf-bar flex-1">
-              <div style={{ width: `${items.length ? (answered / items.length) * 100 : 0}%` }} />
-            </div>
-            <span className="text-xs text-[color:var(--muted)] tabular-nums shrink-0">
-              {answered}/{items.length} terjawab
-            </span>
-          </div>
-        </div>
-
-        {/* daftar pertanyaan */}
-        <div className="flex-1 min-h-0 overflow-auto px-6 py-2 space-y-5">
-          {items.map((c) => {
-            const isOther = c.answer !== null && c.answer !== "" && !c.options.some((o) => o.label === c.answer);
-            const selectedMulti = (c.answer ?? "").split(" | ").filter(Boolean);
-            const done = isAnswered(c.answer);
-            return (
-              <div
-                key={c.order_no}
-                className="rounded-xl p-4 border transition-colors"
-                style={{
-                  background: done ? "rgba(16,185,129,0.04)" : "var(--surface-2)",
-                  borderColor: done ? "rgba(16,185,129,0.25)" : "var(--border)",
-                }}
-              >
-                <div className="flex items-start gap-3 mb-1">
-                  <span
-                    className="shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold mt-0.5"
-                    style={{ background: done ? "var(--green)" : "#2b2b38", color: done ? "#fff" : "var(--muted)" }}
-                  >
-                    {done ? "✓" : c.order_no}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold leading-relaxed">{c.question}</p>
-                    {c.context_note && <p className="text-xs text-[color:var(--muted)] mt-1 leading-relaxed">{c.context_note}</p>}
-                  </div>
-                  {c.type !== "text" && (
-                    <span className="pf-chip shrink-0 ml-auto" title={c.type === "choice" ? "Pilih satu" : "Boleh pilih beberapa"}>
-                      {c.type === "choice" ? "pilih 1" : "pilih beberapa"}
-                    </span>
-                  )}
-                </div>
-
-                {c.options.length > 0 && (
-                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {c.options.map((o) => {
-                      const checked = c.type === "multi" ? selectedMulti.includes(o.label) : c.answer === o.label;
-                      return (
-                        <button
-                          key={o.label}
-                          type="button"
-                          onClick={() => {
-                            if (c.type === "multi") {
-                              const next = checked ? selectedMulti.filter((x) => x !== o.label) : [...selectedMulti, o.label];
-                              setAnswer(c.order_no, next.join(" | "));
-                            } else {
-                              setAnswer(c.order_no, checked ? "" : o.label);
-                            }
-                          }}
-                          className="text-left rounded-lg px-3 py-2.5 border text-sm transition-all flex items-start gap-2"
-                          style={{
-                            borderColor: checked ? "var(--accent)" : "var(--border)",
-                            background: checked ? "rgba(99,102,241,0.12)" : "var(--surface)",
-                            boxShadow: checked ? "0 0 0 1px var(--accent)" : "none",
-                          }}
-                        >
-                          <span
-                            className="shrink-0 mt-0.5 w-4 flex justify-center"
-                            style={{ color: checked ? "var(--accent-hover)" : "var(--muted)" }}
-                          >
-                            {c.type === "multi" ? (checked ? "☑" : "☐") : checked ? "●" : "○"}
-                          </span>
-                          <span className="min-w-0">
-                            {o.recommended && (
-                              <span className="text-[color:var(--amber)] mr-1" title="Rekomendasi AI — pilihan paling aman">
-                                ★
-                              </span>
-                            )}
-                            {o.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Lainnya + jawaban manual */}
-                {c.options.length > 0 && (
-                  <div className="mt-2">
-                    <button
-                      type="button"
-                      onClick={() => setAnswer(c.order_no, isOther ? "" : "Lainnya: ")}
-                      className="text-xs rounded-lg px-3 py-2 border border-dashed transition-colors flex items-center gap-2"
-                      style={{
-                        borderColor: isOther ? "var(--accent)" : "var(--border)",
-                        color: isOther ? "var(--text)" : "var(--muted)",
-                        background: isOther ? "rgba(99,102,241,0.08)" : "transparent",
-                      }}
-                    >
-                      <span style={{ color: isOther ? "var(--accent-hover)" : "var(--muted)" }}>{isOther ? "●" : "○"}</span>
-                      ✎ Lainnya — tulis sendiri
-                    </button>
-                    {isOther && (
-                      <input
-                        value={(c.answer ?? "").replace(/^Lainnya:\s*/, "")}
-                        onChange={(e) => setAnswer(c.order_no, `Lainnya: ${e.target.value}`)}
-                        autoFocus
-                        placeholder="mis. hybrid — web dulu, mobile menyusul…"
-                        className="pf-input mt-2"
-                      />
-                    )}
-                  </div>
-                )}
-
-                {c.options.length === 0 && (
-                  <textarea
-                    value={c.answer ?? ""}
-                    onChange={(e) => setAnswer(c.order_no, e.target.value)}
-                    rows={2}
-                    placeholder="Ketik jawaban — kosong = AI memakai [asumsi]"
-                    className="pf-input mt-3"
-                  />
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* footer */}
-        <div className="flex items-center gap-3 px-6 py-4 border-t shrink-0" style={{ borderColor: "var(--border)" }}>
-          <p className="text-xs text-[color:var(--muted)]">
-            ★ = rekomendasi AI · kosong = [asumsi] bertanda di PRD
-          </p>
-          <div className="ml-auto flex gap-2">
-            <button onClick={onClose} className="pf-btn text-sm">Tutup</button>
-            <button onClick={onSave} disabled={saving} className="pf-btn pf-btn-primary text-sm">
-              {saving ? "Menyimpan…" : `Simpan & Tutup (${answered}/${items.length})`}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
   );
 }

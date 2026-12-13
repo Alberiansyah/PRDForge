@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 export const projects = sqliteTable("projects", {
@@ -24,11 +24,15 @@ export const projects = sqliteTable("projects", {
   repoContextStats: text("repo_context_stats", { mode: "json" }).$type<{ files?: number; chars?: number; truncated?: string[] } | null>(),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
   updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
-});
+}, (t) => ({
+  statusIdx: index("projects_status_idx").on(t.status),
+  updatedIdx: index("projects_updated_idx").on(t.updatedAt),
+  sourceIdx: index("projects_source_idx").on(t.sourceProjectId),
+}));
 
 export const clarifications = sqliteTable("clarifications", {
   id: text("id").primaryKey(),
-  projectId: text("project_id").notNull().references(() => projects.id),
+  projectId: text("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
   orderNo: integer("order_no").notNull(),
   question: text("question").notNull(),
   contextNote: text("context_note"),
@@ -36,11 +40,13 @@ export const clarifications = sqliteTable("clarifications", {
   options: text("options", { mode: "json" }).$type<{ label: string; recommended: boolean }[]>().default([]),
   answer: text("answer"),
   answeredAt: integer("answered_at"),
-});
+}, (t) => ({
+  projectIdx: index("clarifications_project_idx").on(t.projectId),
+}));
 
 export const prdVersions = sqliteTable("prd_versions", {
   id: text("id").primaryKey(),
-  projectId: text("project_id").notNull().references(() => projects.id),
+  projectId: text("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
   versionNo: integer("version_no").notNull(),
   contentMd: text("content_md").notNull(),
   language: text("language").notNull().default("id"),
@@ -51,15 +57,19 @@ export const prdVersions = sqliteTable("prd_versions", {
   promptTokens: integer("prompt_tokens"),
   completionTokens: integer("completion_tokens"),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
-});
+}, (t) => ({
+  projectVerIdx: index("prd_versions_project_ver_idx").on(t.projectId, t.versionNo),
+}));
 
 export const validationResults = sqliteTable("validation_results", {
   id: text("id").primaryKey(),
-  prdVersionId: text("prd_version_id").notNull().references(() => prdVersions.id),
+  prdVersionId: text("prd_version_id").notNull().references(() => prdVersions.id, { onDelete: "cascade" }),
   checkKey: text("check_key").notNull(), // sections_complete | criteria_present | no_empty_sections | questions_max5 | opinion_words | source_leakage
   status: text("status").notNull(), // pass | warning | fail
   detail: text("detail", { mode: "json" }).$type<Record<string, unknown>>().default({}),
-});
+}, (t) => ({
+  versionIdx: index("validation_results_version_idx").on(t.prdVersionId),
+}));
 
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(),

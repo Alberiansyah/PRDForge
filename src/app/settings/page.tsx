@@ -220,7 +220,18 @@ export default function SettingsPage() {
                               {filtered.length > 300 && (
                                 <p className="pf-hint px-2 py-1">{filtered.length - 300} model lain disembunyikan — persempit pencarian.</p>
                               )}
-                              {filtered.length === 0 && <p className="pf-hint px-2 py-1">Tidak ada yang cocok — ketik manual di field.</p>}
+                              {filtered.length === 0 && q && (
+                                <button
+                                  type="button"
+                                  onClick={() => { setModel(q); setModelOpen(false); setModelQuery(""); }}
+                                  className="block w-full text-left px-2 py-1.5 text-xs rounded border border-dashed hover:bg-[rgba(99,102,241,0.15)]"
+                                  style={{ borderColor: "var(--border)", color: "var(--muted)" }}
+                                  title="Model ini tidak terdaftar di gateway (unlisted), tapi masih bisa dipakai kalau routing-nya mendukung"
+                                >
+                                  Gunakan “{q}” sebagai model custom (unlisted)
+                                </button>
+                              )}
+                              {filtered.length === 0 && !q && <p className="pf-hint px-2 py-1">Ketik untuk mencari model.</p>}
                             </div>
                           </>
                         );

@@ -35,11 +35,6 @@ export async function latestVersion(projectId: string) {
   return rows[0] ?? null;
 }
 
-async function nextVersionNo(projectId: string): Promise<number> {
-  const last = await latestVersion(projectId);
-  return (last?.versionNo ?? 0) + 1;
-}
-
 export async function saveVersion(opts: {
   projectId: string;
   contentMd: string;
@@ -55,41 +50,55 @@ export async function saveVersion(opts: {
   /** pra-hitung validasi (opsional) — bila diabaikan, otomatis pakai validateByKind sesuai kind proyek */
   checks?: Check[];
 }) {
-  const versionNo = await nextVersionNo(opts.projectId);
-  const id = uuid();
-  db.insert(prdVersions)
-    .values({
-      id,
-      projectId: opts.projectId,
-      versionNo,
-      contentMd: opts.contentMd,
-      language: opts.language,
-      trigger: opts.trigger,
-      triggerDetail: opts.triggerDetail ?? null,
-      model: opts.model ?? null,
-      masterPromptSnapshot: opts.masterPromptSnapshot ?? null,
-      promptTokens: opts.promptTokens ?? null,
-      completionTokens: opts.completionTokens ?? null,
-    })
-    .run();
-
-  let checks = opts.checks;
-  if (!checks) {
-    const proj = db.select({ meta: projects.meta, sourceProjectId: projects.sourceProjectId }).from(projects).where(eq(projects.id, opts.projectId)).get();
-    const kind = normalizeKind(opts.kind ?? proj?.meta?.kind);
-    let srcName = opts.sourceProjectName ?? null;
-    if (!srcName && kind === "new" && proj?.sourceProjectId) {
-      srcName = db.select({ name: projects.name }).from(projects).where(eq(projects.id, proj.sourceProjectId)).get()?.name ?? null;
-    }
-    checks = validateByKind(opts.contentMd, opts.language, kind, srcName);
-  }
-
-  for (const c of checks) {
-    db.insert(validationResults)
-      .values({ id: uuid(), prdVersionId: id, checkKey: c.key, status: c.status, detail: c.detail })
+  const checksInput = opts.checks;
+  return db.transaction((tx) => {
+    const last = tx
+      .select({ versionNo: prdVersions.versionNo })
+      .from(prdVersions)
+      .where(eq(prdVersions.projectId, opts.projectId))
+      .orderBy(desc(prdVersions.versionNo))
+      .limit(1)
+      .get();
+    const versionNo = (last?.versionNo ?? 0) + 1;
+    const id = uuid();
+    tx.insert(prdVersions)
+      .values({
+        id,
+        projectId: opts.projectId,
+        versionNo,
+        contentMd: opts.contentMd,
+        language: opts.language,
+        trigger: opts.trigger,
+        triggerDetail: opts.triggerDetail ?? null,
+        model: opts.model ?? null,
+        masterPromptSnapshot: opts.masterPromptSnapshot ?? null,
+        promptTokens: opts.promptTokens ?? null,
+        completionTokens: opts.completionTokens ?? null,
+      })
       .run();
-  }
-  return { id, versionNo, checks };
+
+    let checks = checksInput;
+    if (!checks) {
+      const proj = tx
+        .select({ meta: projects.meta, sourceProjectId: projects.sourceProjectId })
+        .from(projects)
+        .where(eq(projects.id, opts.projectId))
+        .get();
+      const kind = normalizeKind(opts.kind ?? proj?.meta?.kind);
+      let srcName = opts.sourceProjectName ?? null;
+      if (!srcName && kind === "new" && proj?.sourceProjectId) {
+        srcName = tx.select({ name: projects.name }).from(projects).where(eq(projects.id, proj.sourceProjectId)).get()?.name ?? null;
+      }
+      checks = validateByKind(opts.contentMd, opts.language, kind, srcName);
+    }
+
+    for (const c of checks) {
+      tx.insert(validationResults)
+        .values({ id: uuid(), prdVersionId: id, checkKey: c.key, status: c.status, detail: c.detail })
+        .run();
+    }
+    return { id, versionNo, checks };
+  });
 }
 
 export function masterPromptFor(lang: string, override?: string | null) {

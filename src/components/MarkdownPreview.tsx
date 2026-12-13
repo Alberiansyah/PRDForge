@@ -135,7 +135,7 @@ function MermaidDiagram({ code, streaming }: { code: string; streaming?: boolean
         mermaid.initialize({
           startOnLoad: false,
           theme: "dark",
-          securityLevel: "loose",
+          securityLevel: "strict",
           fontFamily: "ui-sans-serif, system-ui, sans-serif",
         });
         const renderId = `${idRef.current}-${Date.now()}`;

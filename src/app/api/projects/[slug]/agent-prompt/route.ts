@@ -34,6 +34,7 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
     parentProjectName: parentProj?.name ?? null,
     kind,
     projectName: project.name,
+    stackHint: url.searchParams.get("stack_hint") ?? project.meta?.platform ?? null,
     embed,
     prdFile: url.searchParams.get("prd_file") ?? "docs/PRD.md",
   });

@@ -165,7 +165,7 @@ ${id ? "PANDUAN PER SECTION:" : "SECTION GUIDE:"}
 - §5: ${id ? "Perilaku, URL/route, data, dan integrasi existing yang wajib tetap bekerja persis seperti sekarang." : "Existing behaviour, URLs/routes, data, integrations that must keep working identically."}
 - §6: ${id ? "Story As a/I want/so that, lalu acceptance criteria bernomor (AC-01…) format Given/When/Then." : "As a/I want/so that stories, then numbered Given/When/Then acceptance criteria (AC-01…)."}
 - §7: ${id ? "Empty state, error, permission, data lama, batas input, concurrency." : "Empty states, errors, permissions, legacy data, input limits, concurrency."}
-- §8: ${id ? "Tabel: Item | Klasifikasi (Safe/Needs review/Blocked) | Alasan. Sertakan juga langkah verifikasi (test/build/cek manual)." : "Table: Item | Classification (Safe/Needs review/Blocked) | Why. Include verification steps (tests/build/manual check)."}
+- §8: ${id ? "Tabel: Item | Klasifikasi (Safe/Needs review/Blocked) | Alasan. Sertakan juga sub-bagian **Verification Commands** berisi perintah executable (`npm test`, `npx tsc --noEmit`, dll.) & cek manual." : "Table: Item | Classification (Safe/Needs review/Blocked) | Why. Include **Verification Commands** (executable commands like `npm test`, `npx tsc --noEmit`) & manual checks."}
 - §9: ${id ? "Maksimal 5 pertanyaan + siapa penjawabnya. Bila tidak ada pertanyaan, tulis \"Tidak ada — semua keputusan dikunci\"." : "Max 5 questions + owner. If none, write \"None — all decisions locked\"."}
 
 ${id ? "JANGAN menulis ulang kontrak mekanis repo — patuhi kontrak yang diberikan pada konteks bila ada. Jangan menambah section lain." : "Do NOT restate repo mechanical contracts — follow the provided contract context. No extra sections."}`;
@@ -231,8 +231,8 @@ ${id ? "BLUEPRINT KUALITAS PER SECTION (WAJIB DIPATUHI):" : "PER-SECTION QUALITY
     ? "Ringkasan tajam, masalah nyata berbasis bukti/skenario, minimal 3 metrik sukses terukur (baseline/target/timeframe), dan persona spesifik (bukan generik)."
     : "Crisp summary, concrete problem scenarios, >=3 measurable success metrics (baseline/target/timeframe), and specific personas."}
 - **§5–§6 (Scope In & Non-Goals)**: ${id
-    ? "Scope In diprioritaskan (P0 untuk rilis MVP usable, P1/P2 menyusul). Non-Goals eksplisit menyebutkan fitur menggoda yang DITUNDA agar agent tidak over-engineer."
-    : "Prioritized Scope In (P0 for usable MVP, P1/P2 later). Explicit Non-Goals listing tempting features deliberately excluded."}
+    ? "Scope In diprioritaskan (P0 untuk rilis MVP usable, P1/P2 menyusul). Non-Goals eksplisit menyebutkan fitur menggoda yang DITUNDA serta **File/Module Boundaries (`Do NOT Touch`)** bila relevan agar agent tidak over-engineer."
+    : "Prioritized Scope In (P0 for usable MVP, P1/P2 later). Explicit Non-Goals listing tempting features deliberately excluded and **File/Module Boundaries (`Do NOT Touch`)** where applicable."}
 - **§7 (${id ? "Fitur" : "Features"})**: ${id
     ? "Setiap fitur WAJIB punya ID unik & prioritas (mis. **F-01 — Nama Fitur · P0**), deskripsi singkat, dan daftar **Acceptance Criteria** berbentuk checkbox `- [ ]` yang terukur/terlihat (atau Given/When/Then) — DILARANG kata opini seperti \"mudah\", \"cepat\", \"user-friendly\", \"optimal\", \"simpel\". Sertakan penanganan edge case utama di tiap fitur P0."
     : "Every feature MUST have a unique ID & priority (e.g. **F-01 — Feature Name · P0**), brief description, and verifiable `- [ ]` **Acceptance Criteria** (or Given/When/Then) — NO vague opinion words like \"easy\", \"fast\", \"user-friendly\", \"optimal\", \"simple\", \"seamless\". Include key edge cases for each P0 feature."}
@@ -255,8 +255,8 @@ ${id ? "BLUEPRINT KUALITAS PER SECTION (WAJIB DIPATUHI):" : "PER-SECTION QUALITY
     ? "Tabel risiko teknis, produk, dan keamanan beserta mitigasi konkret."
     : "Table of technical, product, and security risks with concrete mitigations."}
 - **§14 (${id ? "Milestone & Urutan Pengerjaan" : "Milestones & Work Order"})**: ${id
-    ? "Urutan milestone bertahap dengan dependensi yang logis untuk dieksekusi coding agent (frontend-first atau slice vertikal) + sub-bagian **Executable Verification Checks** (test/lint/typecheck/build/smoke check yang harus lulus)."
-    : "Logically ordered milestones for coding agents + **Executable Verification Checks** (test/lint/typecheck/build/smoke checks that must pass)."}
+    ? "Urutan milestone bertahap dengan dependensi yang logis untuk dieksekusi coding agent (frontend-first atau slice vertikal) + sub-bagian **Executable Verification Checks** dengan perintah konkret (mis. `npx tsc --noEmit`, `npm run lint`, `npm test ...`, `npm run build`) yang harus lulus."
+    : "Logically ordered milestones for coding agents + **Executable Verification Checks** with concrete runnable commands (e.g. `npx tsc --noEmit`, `npm run lint`, `npm test ...`, `npm run build`) that must pass."}
 - **§15 (${openQ})**: ${id
     ? `MAKSIMAL 5 pertanyaan yang benar-benar mengubah arah/scope produk; setiap pertanyaan satu item bernomor di SATU baris; keputusan kecil langsung putuskan sendiri dan tandai \`${assumptionTag}\`. Jika tidak ada yang perlu ditanyakan, tulis "Tidak ada — semua keputusan dikunci".`
     : `MAX 5 high-impact questions, one numbered item per line; decide minor details yourself tagged with \`${assumptionTag}\`. If none, write "None — all decisions locked".`}
@@ -296,7 +296,7 @@ Keluarkan HANYA array JSON tanpa teks lain:
 
 export function revisePrompt(lang: string, kind: PrdKind = "new"): string {
   const id = lang !== "en";
-  const bahasa = id ? "ENGLISH" : "BAHASA INDONESIA";
+  const bahasa = id ? "BAHASA INDONESIA" : "ENGLISH";
   const count = sectionCountFor(kind);
   const lastTitle = id ? "Asumsi & Keputusan" : "Assumptions & Decisions";
   const heads = sectionsFor(lang, kind)

@@ -36,6 +36,7 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
   }
 
   const { saveVersion } = await import("@/lib/generator");
+  const { formatChecks } = await import("@/lib/sse");
   const saved = await saveVersion({
     projectId: project.id,
     contentMd: content,
@@ -43,7 +44,7 @@ export async function PUT(req: NextRequest, ctx: { params: { slug: string } }) {
     trigger: "manual_save",
     model: last?.model ?? null,
   });
-  return NextResponse.json({ version_no: saved.versionNo, saved_at: Date.now(), checks: saved.checks });
+  return NextResponse.json({ version_no: saved.versionNo, saved_at: Date.now(), checks: formatChecks(saved.checks) });
 }
 
 export async function GET(_req: NextRequest, ctx: { params: { slug: string } }) {

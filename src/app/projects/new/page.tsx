@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { DESIGN_PRESETS } from "@/lib/prompts";
@@ -35,6 +35,15 @@ export default function NewProject() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const router = useRouter();
+
+  useEffect(() => {
+    fetch("/api/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.setting?.default_output_language === "en") setLang("en");
+      })
+      .catch(() => {});
+  }, []);
 
   const platformValue = platform === "__custom__" ? platformCustom.trim() : platform;
 

@@ -33,6 +33,15 @@ const KEY_ROOT_FILES = [
   "composer.json", "Gemfile", "pom.xml", "build.gradle", "tsconfig.json", "drizzle.config.ts",
 ];
 
+function isSensitiveFile(relPath: string): boolean {
+  const base = path.basename(relPath).toLowerCase();
+  if (base === ".env" || base.startsWith(".env.")) return true;
+  if (/\.(pem|key|p12|pfx|jks|keystore)$/i.test(base)) return true;
+  if (/^(id_rsa|id_ed25519|id_ecdsa|id_dsa)(\.pub)?$/i.test(base)) return true;
+  if (/(^|[._-])(credentials|secrets?)([._-]|$)/i.test(base)) return true;
+  return false;
+}
+
 const MAX_TREE_ENTRIES = 600;
 const TREE_DEPTH = 3;
 const KEY_FILE_CAP = 6000;      // per file kunci root (chars)
@@ -109,12 +118,17 @@ async function ensureCloned(url: string): Promise<string> {
   return dest;
 }
 
-/** Tree teks dengan kedalaman terbatas, skip dir noise, urut file dulu lalu dir. */
-async function buildTree(root: string): Promise<string> {
+const ROUTE_FILE_RE = /(?:^|\/)(?:route\.(?:ts|js)|urls\.py|routes?\.(?:ts|js|py|go)|.*controller\.(?:ts|js|py))$/i;
+const SCHEMA_FILE_RE = /(?:^|\/)(?:schema\.(?:ts|js|prisma|sql)|models?\.(?:ts|js|py)|migrations?\/.*)$/i;
+
+/** Tree teks dengan kedalaman terbatas + deteksi deterministik file route & schema. */
+async function buildTree(root: string): Promise<{ tree: string; routes: string[]; schemas: string[] }> {
   const lines: string[] = [];
+  const routes: string[] = [];
+  const schemas: string[] = [];
   let count = 0;
 
-  async function walk(dir: string, prefix: string, depth: number): Promise<void> {
+  async function walk(dir: string, prefix: string, relDir: string, depth: number): Promise<void> {
     if (depth > TREE_DEPTH || count >= MAX_TREE_ENTRIES) return;
     let entries;
     try {
@@ -128,22 +142,25 @@ async function buildTree(root: string): Promise<string> {
     });
     for (const e of entries) {
       if (count >= MAX_TREE_ENTRIES) { lines.push(`${prefix}… (dipotong)`); return; }
+      const rel = relDir ? `${relDir}/${e.name}` : e.name;
       if (e.isDirectory()) {
         if (IGNORE_DIRS.has(e.name)) continue;
         lines.push(`${prefix}${e.name}/`);
         count++;
-        await walk(path.join(dir, e.name), `${prefix}  `, depth + 1);
+        await walk(path.join(dir, e.name), `${prefix}  `, rel, depth + 1);
       } else if (e.isFile()) {
         if (BINARY_EXTS.has(path.extname(e.name).toLowerCase())) continue;
         lines.push(`${prefix}${e.name}`);
         count++;
+        if (ROUTE_FILE_RE.test(rel) && routes.length < 40) routes.push(rel);
+        if (SCHEMA_FILE_RE.test(rel) && schemas.length < 25) schemas.push(rel);
       }
     }
   }
 
   lines.push(`${path.basename(root)}/`);
-  await walk(root, "  ", 1);
-  return lines.join("\n");
+  await walk(root, "  ", "", 1);
+  return { tree: lines.join("\n"), routes, schemas };
 }
 
 /** Jalankan git command, abaikan error (repo mungkin bukan git). */
@@ -156,6 +173,7 @@ function gitRun(args: string[]): Promise<string> {
 }
 
 async function readCapped(file: string, cap: number): Promise<string> {
+  if (isSensitiveFile(file)) return "";
   try {
     const st = await fs.stat(file);
     if (!st.isFile() || st.size > 1_000_000) return "";
@@ -193,7 +211,7 @@ Aturan:
     return arr
       .filter((x): x is string => typeof x === "string")
       .map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, ""))
-      .filter((p) => p && !p.includes("..") && !BINARY_EXTS.has(path.extname(p).toLowerCase()))
+      .filter((p) => p && !p.includes("..") && !isSensitiveFile(p) && !BINARY_EXTS.has(path.extname(p).toLowerCase()))
       .slice(0, MAX_SELECTED);
   } catch {
     return [];
@@ -217,11 +235,12 @@ export async function reconRepo(repoPathInput: string, idea: string): Promise<Re
   }
   if (!st.isDirectory()) throw new Error(`Bukan direktori: ${repoPath}`);
 
-  const [tree, log, status] = await Promise.all([
+  const [treeRes, log, status] = await Promise.all([
     buildTree(repoPath),
     gitRun(["-C", repoPath, "log", "--oneline", "-15"]),
     gitRun(["-C", repoPath, "status", "--short"]),
   ]);
+  const { tree, routes, schemas } = treeRes;
 
   // file kunci root
   const keyParts: string[] = [];
@@ -257,6 +276,15 @@ export async function reconRepo(repoPathInput: string, idea: string): Promise<Re
     ? `${log ? `Log 15 commit terakhir:\n${log}` : ""}${status ? `\n\nStatus working tree (uncommitted):\n${status.slice(0, 2000)}` : ""}`
     : "(bukan repo git / git tidak tersedia)";
 
+  const archSummary =
+    routes.length || schemas.length
+      ? [
+          `## Ringkasan Arsitektur Deterministik (Routes & Schema)`,
+          routes.length ? `Routes / Entrypoints terdeteksi (${routes.length}):\n${routes.map((r) => `- \`${r}\``).join("\n")}` : "",
+          schemas.length ? `Schema / Models terdeteksi (${schemas.length}):\n${schemas.map((s) => `- \`${s}\``).join("\n")}` : "",
+        ].filter(Boolean)
+      : [];
+
   const pack = [
     `# Konteks Repo Aktual — hasil recon otomatis`,
     `Sumber: ${source}`,
@@ -267,6 +295,7 @@ export async function reconRepo(repoPathInput: string, idea: string): Promise<Re
     "```",
     tree,
     "```",
+    ...(archSummary.length ? [``, ...archSummary] : []),
     ``,
     `## Git`,
     gitSection,

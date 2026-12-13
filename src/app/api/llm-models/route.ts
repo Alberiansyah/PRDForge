@@ -69,10 +69,8 @@ export async function GET(req: Request) {
       if (!id || seen.has(id)) continue;
       seen.add(id);
       const owner = typeof m?.owned_by === "string" ? m.owned_by : "";
-      const name = typeof m?.name === "string" ? m.name : "";
       if (owner === "command-code" || id.startsWith("auto/")) models.push(id);
       else others.push(id);
-      void name;
     }
     models.sort();
     others.sort();

@@ -4,17 +4,10 @@ import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { getLlmConfig, reasoningField } from "@/lib/llm";
 import { saveVersion, latestVersion, translatePrompt } from "@/lib/generator";
-import { normalizeKind, sectionCountFor, sectionsFor, PrdKind } from "@/lib/prompts";
+import { normalizeKind, sectionCountFor, sectionsFor } from "@/lib/prompts";
+import { autoContinueDoc, formatChecks, pumpStream } from "@/lib/sse";
 
 export const maxDuration = 600;
-
-function docComplete(md: string, kind: PrdKind): boolean {
-  const target = sectionCountFor(kind);
-  const heads = Array.from(md.matchAll(/^##\s+(\d+)\./gm)).map((m) => Number(m[1]));
-  if (heads.length < target) return false;
-  const sorted = Array.from(new Set(heads)).sort((a, b) => a - b);
-  return sorted.length >= target && sorted[0] === 1 && sorted[target - 1] === target;
-}
 
 export async function POST(req: NextRequest, ctx: { params: { slug: string } }) {
   const project = db.select().from(projects).where(eq(projects.slug, ctx.params.slug)).get();
@@ -58,81 +51,43 @@ export async function POST(req: NextRequest, ctx: { params: { slug: string } }) 
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
     async start(controller) {
-      let content = "";
-      let usage: { prompt_tokens?: number; completion_tokens?: number } | undefined;
       try {
         controller.enqueue(
           encoder.encode(`data: ${JSON.stringify({ type: "meta", model: cfg.model, effort: cfg.effort || "default", max_tokens: cfg.maxTokens })}\n\n`)
         );
-        const pump = async (up: Response) => {
-          const dec = new TextDecoder();
-          let buf = "";
-          let acc = "";
-          for await (const chunk of up.body as unknown as AsyncIterable<Uint8Array>) {
-            buf += dec.decode(chunk, { stream: true });
-            let i;
-            while ((i = buf.indexOf("\n")) >= 0) {
-              const line = buf.slice(0, i).trim();
-              buf = buf.slice(i + 1);
-              if (!line.startsWith("data:")) continue;
-              const payload = line.slice(5).trim();
-              if (payload === "[DONE]") continue;
-              try {
-                const json = JSON.parse(payload);
-                if (json.usage) usage = json.usage as { prompt_tokens?: number; completion_tokens?: number };
-                const delta = json.choices?.[0]?.delta;
-                if (delta?.reasoning_content) {
-                  controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "thinking", text: delta.reasoning_content })}\n\n`));
-                }
-                if (delta?.content) {
-                  acc += delta.content;
-                  controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "content", text: delta.content })}\n\n`));
-                }
-              } catch {}
-            }
-          }
-          return acc;
-        };
-        content = await pump(upstream as Response);
-        let continuations = 0;
-        while (!docComplete(content, kind) && continuations < 3 && content.trim()) {
-          continuations++;
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "warn", message: `Terjemahan terpotong — lanjutan #${continuations}…` })}\n\n`));
-          const tail = content.slice(-1200);
-          const contRes = await fetch(`${cfg.baseUrl}/chat/completions`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
-            body: JSON.stringify({
-              model: cfg.model,
-              ...reasoningField(cfg),
-              stream: true,
-              max_tokens: cfg.maxTokens,
-              messages: [
-                { role: "system", content: sys },
-                { role: "user", content: userMsg },
-                { role: "assistant", content: tail },
-                { role: "user", content: `Lanjutkan TEPAT dari titik berhenti — jangan ulangi teks, jangan mulai dari awal. Lanjutkan hingga section ${targetCount} selesai.` },
-              ],
-            }),
-          }).catch((e) => e);
-          if (contRes instanceof Error || !contRes.ok) break;
-          const add = (await pump(contRes as Response)).replace(/^\s*\n+/, "");
-          content = content.replace(/\s+$/, "") + "\n\n" + add;
-        }
+        const initial = await pumpStream(
+          upstream as Response,
+          (t) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "content", text: t })}\n\n`)),
+          (m) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "warn", message: m })}\n\n`)),
+          (t) => controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: "thinking", text: t })}\n\n`))
+        );
+
+        const cont = await autoContinueDoc({
+          initial,
+          kind,
+          system: sys,
+          userPrompt: userMsg,
+          initialCfg: cfg,
+          controller,
+          encoder,
+          label: "Terjemahan",
+        });
+        const content = cont.content.trim();
+        if (!content) throw new Error("Model tidak menghasilkan terjemahan");
         const saved = await saveVersion({
           projectId: project.id,
           contentMd: content,
           language: target,
           trigger: "translate",
           triggerDetail: `dari v${src.versionNo} (${src.language})`,
-          model: cfg.model,
+          model: cont.cfg.model,
           kind,
-          promptTokens: usage?.prompt_tokens ?? null,
-          completionTokens: usage?.completion_tokens ?? null,
+          promptTokens: cont.usage?.prompt_tokens ?? null,
+          completionTokens: cont.usage?.completion_tokens ?? null,
         });
         controller.enqueue(
           encoder.encode(
-            `data: ${JSON.stringify({ type: "done", version_no: saved.versionNo, language: target, validations: saved.checks })}\n\n`
+            `data: ${JSON.stringify({ type: "done", version_no: saved.versionNo, language: target, validations: formatChecks(saved.checks) })}\n\n`
           )
         );
       } catch (err) {

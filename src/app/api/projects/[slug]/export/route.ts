@@ -8,11 +8,29 @@ export async function GET(req: NextRequest, ctx: { params: { slug: string } }) {
   const project = db.select().from(projects).where(eq(projects.slug, ctx.params.slug)).get();
   if (!project) return NextResponse.json({ error: "Proyek tidak ditemukan" }, { status: 404 });
   const { searchParams } = new URL(req.url);
-  const mode = searchParams.get("mode") === "commit" ? "commit" : "paste";
+  const rawMode = searchParams.get("mode");
+  const mode = rawMode === "commit" ? "commit" : rawMode === "tasks" ? "tasks" : "paste";
   const filename = searchParams.get("filename") === "PRD" ? "PRD.md" : `prd-${project.slug}.md`;
 
   const latest = await latestVersion(project.id);
   if (!latest) return NextResponse.json({ error: "PRD belum ada" }, { status: 404 });
+
+  if (mode === "tasks") {
+    const { generateTasksMd } = await import("@/lib/tasks");
+    const tasksMd = generateTasksMd({
+      projectName: project.name,
+      slug: project.slug,
+      versionNo: latest.versionNo,
+      language: latest.language,
+      prdMd: latest.contentMd,
+    });
+    return new Response(tasksMd, {
+      headers: {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": `attachment; filename="tasks-${project.slug}.md"`,
+      },
+    });
+  }
 
   db.update(projects)
     .set(mode === "commit" ? { exportCountCommit: sql`${projects.exportCountCommit} + 1` } : { exportCountPaste: sql`${projects.exportCountPaste} + 1` })

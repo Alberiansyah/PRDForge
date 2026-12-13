@@ -14,6 +14,8 @@ interface ProjectItem {
   source_project_id: string | null;
   kind?: "new" | "feature" | "change";
   has_design_md?: boolean;
+  export_count_paste?: number;
+  export_count_commit?: number;
 }
 
 const STATUS: Record<string, { label: string; cls: string }> = {
@@ -140,6 +142,14 @@ export default function Dashboard() {
                     )}
                     {p.has_design_md && (
                       <span className="pf-chip bg-[rgba(16,185,129,0.12)] text-emerald-300 !border-0" title="DESIGN.md tersedia">design</span>
+                    )}
+                    {((p.export_count_paste ?? 0) + (p.export_count_commit ?? 0)) > 0 && (
+                      <span
+                        className="pf-chip tabular-nums"
+                        title={`Export: ${p.export_count_paste ?? 0} paste, ${p.export_count_commit ?? 0} commit`}
+                      >
+                        ↗ {(p.export_count_paste ?? 0) + (p.export_count_commit ?? 0)}
+                      </span>
                     )}
                     <span className="ml-auto text-[11px] text-[color:var(--muted)] tabular-nums">
                       {new Date(p.updated_at).toLocaleDateString("id-ID", { day: "numeric", month: "short" })}

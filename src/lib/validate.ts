@@ -219,7 +219,7 @@ export function validatePrd(md: string, lang: string, sourceProjectName?: string
     const key = w.split(/[(&]/)[0].trim().toLowerCase();
     const isLast = idx === wanted.length - 1;
     return !foundHeads.some(
-      (h) => h.includes(key) || key.includes(h) || (isLast && /asumsi|assumption/i.test(h))
+      (h) => (h.length >= 3 && (h.includes(key) || key.includes(h))) || (isLast && /asumsi|assumption/i.test(h))
     );
   });
   checks.push({
@@ -248,7 +248,7 @@ export function validatePrd(md: string, lang: string, sourceProjectName?: string
   const diag = checkMermaidDiagrams(md);
   checks.push({
     key: "diagrams_present",
-    status: diag.count >= 2 ? "pass" : diag.count === 1 ? "warning" : "warning",
+    status: diag.count >= 2 ? "pass" : diag.count === 1 ? "warning" : "fail",
     detail: diag,
   });
 
@@ -350,4 +350,48 @@ export function validateDesignMd(md: string): Check[] {
     { key: "design_states", status: missingStates.length === 0 ? "pass" : "warning", detail: { missing: missingStates } },
     { key: "design_antislop", status: has390 && /anti-?slop|gradient|emoji/i.test(lower) ? "pass" : "warning", detail: { mobile_390px: has390 } },
   ];
+}
+
+export interface PrdQualityMetrics {
+  testabilityRatio: number;
+  ambiguityIndex: number;
+  nonGoalCoverage: boolean;
+  executableChecksCount: number;
+  qualityScore: number;
+}
+
+/** Hitung metrik kualitas AI-Ready PRD (Testability Ratio, Ambiguity Index, Non-Goal Coverage, Executable Checks). */
+export function computePrdMetrics(md: string, lang: string): PrdQualityMetrics {
+  const sections = parseSections(md);
+  const crit = countCriteria(md, sections);
+  const reqIds = checkReqIds(md);
+  const testabilityRatio = reqIds > 0 ? Math.min(100, Math.round((crit.total / reqIds) * 100)) : crit.total > 0 ? 100 : 0;
+
+  const words = md.trim().split(/\s+/).filter(Boolean);
+  const opinionWords = lang === "en" ? OPINION_WORDS_EN : OPINION_WORDS;
+  const opinionMatches = opinionWords.reduce((acc, w) => {
+    const m = md.match(new RegExp(`\\b${w}\\b`, "gi"));
+    return acc + (m ? m.length : 0);
+  }, 0);
+  const ambiguityIndex = words.length > 0 ? Number(((opinionMatches / words.length) * 100).toFixed(2)) : 0;
+
+  const nonGoalSec = findSection(sections, /non-?goals|scope out|wajib tidak berubah|must not change/i);
+  const nonGoalCoverage = Boolean(nonGoalSec && nonGoalSec.body.trim().length > 10);
+
+  const cmdMatches = md.match(/`(?:npm|pnpm|yarn|bun|npx|pytest|go test|cargo test|playwright|vitest|jest)[^`\n]{1,80}`/gi) ?? [];
+  const executableChecksCount = new Set(cmdMatches).size;
+
+  let score = 0;
+  score += Math.round((testabilityRatio / 100) * 40);
+  score += ambiguityIndex === 0 ? 25 : ambiguityIndex <= 0.2 ? 15 : 5;
+  score += nonGoalCoverage ? 20 : 0;
+  score += executableChecksCount >= 2 ? 15 : executableChecksCount === 1 ? 8 : 0;
+
+  return {
+    testabilityRatio,
+    ambiguityIndex,
+    nonGoalCoverage,
+    executableChecksCount,
+    qualityScore: Math.min(100, score),
+  };
 }

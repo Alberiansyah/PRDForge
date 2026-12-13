@@ -33,8 +33,27 @@ export async function PUT(req: NextRequest) {
   ensureRow();
   const body = await req.json().catch(() => ({}));
   const patch: Record<string, unknown> = { updatedAt: Date.now() };
-  if (body.provider !== undefined) patch.provider = String(body.provider);
-  if (body.base_url !== undefined) patch.baseUrl = String(body.base_url);
+  if (body.provider !== undefined) {
+    const p = String(body.provider);
+    if (!["openai-compatible", "anthropic"].includes(p)) {
+      return NextResponse.json({ error: "provider tidak valid" }, { status: 400 });
+    }
+    patch.provider = p;
+  }
+  if (body.base_url !== undefined) {
+    const rawUrl = String(body.base_url).trim();
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl);
+        if (!["http:", "https:"].includes(parsed.protocol)) {
+          return NextResponse.json({ error: "base_url harus menggunakan http:// atau https://" }, { status: 400 });
+        }
+      } catch {
+        return NextResponse.json({ error: "Format base_url tidak valid" }, { status: 400 });
+      }
+    }
+    patch.baseUrl = rawUrl;
+  }
   if (body.api_key) patch.apiKeyEncrypted = encrypt(String(body.api_key)); // kosong = tidak diubah
   if (body.model !== undefined) patch.model = String(body.model);
   if (body.reasoning_effort !== undefined) {

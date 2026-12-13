@@ -57,13 +57,24 @@ export async function POST(req: NextRequest) {
   const name = String(body.name ?? "").trim() || idea.split(/\s+/).slice(0, 8).join(" ");
   const id = uuid();
   const slug = uniqueSlug(slugify(name));
+  const rawMeta = body.meta && typeof body.meta === "object" && !Array.isArray(body.meta) ? (body.meta as Record<string, unknown>) : {};
+  const kind: "new" | "feature" | "change" =
+    rawMeta.kind === "change" || rawMeta.kind === "feature" ? rawMeta.kind : "new";
+  const safeMeta = {
+    ...(typeof rawMeta.targetUser === "string" ? { targetUser: rawMeta.targetUser } : {}),
+    ...(typeof rawMeta.platform === "string" ? { platform: rawMeta.platform } : {}),
+    ...(typeof rawMeta.notes === "string" ? { notes: rawMeta.notes } : {}),
+    ...(typeof rawMeta.contractNote === "string" ? { contractNote: rawMeta.contractNote } : {}),
+    ...(typeof rawMeta.designPreset === "string" ? { designPreset: rawMeta.designPreset } : {}),
+    kind,
+  };
   db.insert(projects)
     .values({
       id,
       name,
       slug,
       ideaRaw: idea,
-      meta: body.meta ?? {},
+      meta: safeMeta,
       outputLanguage: body.output_language === "en" ? "en" : "id",
     })
     .run();
