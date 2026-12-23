@@ -168,18 +168,25 @@ export default function Workspace() {
     const secNo = targetMatch[1] ? Number(targetMatch[1]) : null;
     const isCombinedFeatureSec = secNo === 11 && /urutan|implementation/i.test(headingText);
     let collecting = !isCombinedFeatureSec;
+    let inFence = false; // fenced code block (```/~~~) — jangan dianggap heading/pertanyaan
     const qs: { no: number; text: string }[] = [];
     for (let i = secStartLine + 1; i < lines.length; i++) {
-      if (/^#{1,2}\s/.test(lines[i])) break;
-      if (!collecting && /pertanyaan terbuka|open questions/i.test(lines[i])) {
+      const line = lines[i];
+      if (/^\s*(```|~~~)/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      if (/^#{1,2}\s/.test(line)) break;
+      if (!collecting && /pertanyaan terbuka|open questions/i.test(line)) {
         collecting = true;
         continue;
       }
-      if (!collecting && /^\s*\d+[.)]\s+.+\?/.test(lines[i])) {
+      if (!collecting && /^\s*\d+[.)]\s+.+\?/.test(line)) {
         collecting = true;
       }
       if (collecting) {
-        const m = lines[i].match(/^\s*(\d+)[.)]\s+(.+)/);
+        const m = line.match(/^\s*(\d+)[.)]\s+(.+)/);
         if (m && !/tidak ada|none\b/i.test(m[2])) qs.push({ no: Number(m[1]), text: m[2].trim() });
       }
     }
@@ -680,6 +687,13 @@ export default function Workspace() {
             </Link>
           )}
           <div className="ml-auto flex gap-2">
+            <Link
+              href={`/projects/${slug}/prototype`}
+              className="pf-btn text-xs"
+              title="Buka workspace Prototype HTML/CSS per halaman (halaman terpisah)"
+            >
+              🧩 Prototype
+            </Link>
             {content && (
               <Link
                 href={`/projects/clone?source=${project.id}&mode=feature`}

@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 export const projects = sqliteTable("projects", {
@@ -69,6 +69,24 @@ export const validationResults = sqliteTable("validation_results", {
   detail: text("detail", { mode: "json" }).$type<Record<string, unknown>>().default({}),
 }, (t) => ({
   versionIdx: index("validation_results_version_idx").on(t.prdVersionId),
+}));
+
+export const pagePrototypes = sqliteTable("page_prototypes", {
+  id: text("id").primaryKey(),
+  projectId: text("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  pageKey: text("page_key").notNull(),
+  title: text("title").notNull(),
+  route: text("route").default(""),
+  summary: text("summary").default(""),
+  htmlContent: text("html_content").default(""),
+  lastInstruction: text("last_instruction"),
+  versionNo: integer("version_no").notNull().default(0),
+  model: text("model"),
+  createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  projectKeyUq: uniqueIndex("page_prototypes_project_key_uq").on(t.projectId, t.pageKey),
+  projectIdx: index("page_prototypes_project_idx").on(t.projectId),
 }));
 
 export const settings = sqliteTable("settings", {

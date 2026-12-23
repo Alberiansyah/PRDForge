@@ -120,6 +120,34 @@ function parseMarkdownSegments(src: string): Segment[] {
   return segments;
 }
 
+/**
+ * Parser Mermaid `flowchart` menolak tanda kurung / karakter khusus di label node
+ * tanpa tanda kutip (mis. `M[Simpan (deque)]`). LLM kerap menghasilkannya, jadi
+ * label berisiko dibungkus kutip ganda sebelum dirender agar diagram tidak gagal.
+ */
+function normalizeMermaidSource(src: string): string {
+  const trimmed = src.trim();
+  const firstLine = trimmed.split(/\r?\n/, 1)[0]?.trim().toLowerCase() ?? "";
+  if (!/^(flowchart|graph)\b/.test(firstLine)) return trimmed;
+  const risky = /[()[\]{}<>]/;
+  const quote = (label: string) => `"${label.replace(/"/g, "&quot;")}"`;
+  return trimmed
+    .split(/\r?\n/)
+    .map((line) => {
+      if (/^\s*%%/.test(line)) return line;
+      let out = line.replace(/(\b[A-Za-z][\w-]*)\[([^\[\]\n]+)\]/g, (m, id: string, label: string) => {
+        if (label.startsWith('"') && label.endsWith('"')) return m;
+        return risky.test(label) ? `${id}[${quote(label)}]` : m;
+      });
+      out = out.replace(/(\b[A-Za-z][\w-]*)\{([^{}\n]+)\}/g, (m, id: string, label: string) => {
+        if (label.startsWith('"') && label.endsWith('"')) return m;
+        return risky.test(label) ? `${id}{${quote(label)}}` : m;
+      });
+      return out;
+    })
+    .join("\n");
+}
+
 function MermaidDiagram({ code, streaming }: { code: string; streaming?: boolean }) {
   const [svg, setSvg] = useState<string>("");
   const [err, setErr] = useState<string>("");
@@ -136,10 +164,11 @@ function MermaidDiagram({ code, streaming }: { code: string; streaming?: boolean
           startOnLoad: false,
           theme: "dark",
           securityLevel: "strict",
+          suppressErrorRendering: true,
           fontFamily: "ui-sans-serif, system-ui, sans-serif",
         });
         const renderId = `${idRef.current}-${Date.now()}`;
-        const res = await mermaid.render(renderId, code.trim());
+        const res = await mermaid.render(renderId, normalizeMermaidSource(code));
         if (!cancelled) {
           setSvg(res.svg);
           setErr("");
@@ -147,7 +176,8 @@ function MermaidDiagram({ code, streaming }: { code: string; streaming?: boolean
       } catch (e) {
         if (!cancelled) {
           setSvg("");
-          setErr(e instanceof Error ? e.message : "Mermaid parse error");
+          const msg = e instanceof Error ? e.message : "Mermaid parse error";
+          setErr(msg.split(/\r?\n/)[0]);
         }
       }
     })();
@@ -160,8 +190,10 @@ function MermaidDiagram({ code, streaming }: { code: string; streaming?: boolean
     return (
       <div className="my-3 rounded-lg border overflow-hidden" style={{ borderColor: "var(--border)", background: "#101014" }}>
         <div className="flex items-center justify-between px-3 py-1.5 border-b text-[11px]" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
-          <span>mermaid {err ? `· ${err.slice(0, 60)}` : ""}</span>
-          {svg && (
+          <span>
+            {err ? `Mermaid gagal dirender — kode mentah ditampilkan · ${err}` : streaming ? "Mermaid (menunggu output selesai)" : "Mermaid (kode mentah)"}
+          </span>
+          {svg && !streaming && (
             <button type="button" onClick={() => setShowRaw(false)} className="text-indigo-400 hover:underline">
               Lihat Diagram
             </button>

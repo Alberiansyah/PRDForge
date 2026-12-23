@@ -15,7 +15,10 @@ export type CheckKey =
   | "design_sections"
   | "design_tokens"
   | "design_states"
-  | "design_antislop";
+  | "design_antislop"
+  | "env_vars_present"
+  | "deployment_topology_present"
+  | "seed_data_present";
 
 export interface Check {
   key: CheckKey;
@@ -115,6 +118,29 @@ function checkUiStates(sections: ReturnType<typeof parseSections>): { found: str
   return { found, missing };
 }
 
+const READINESS_PATTERNS = {
+  env_vars_present: /\b(?:environment\s+variables?|env\s+vars?|database_url)\b|\.env\b/i,
+  deployment_topology_present: /\b(?:deployment|deploy|dockerfile|docker|ci\/cd|coolify|vercel|vps|dns|subdomain)\b/i,
+  seed_data_present: /\b(?:seed\s+data|data\s+seed|akun\s+demo|demo\s+account|data\s+awal|fixture)\b/i,
+} as const;
+
+type ReadinessKey = keyof typeof READINESS_PATTERNS;
+
+function readinessCheck(md: string, key: ReadinessKey): Check {
+  const matched = READINESS_PATTERNS[key].test(md);
+  return {
+    key,
+    status: matched ? "pass" : "warning",
+    detail: { matched, note: matched ? "terdeteksi di PRD" : "belum ada — tambahkan sub-bagian kesiapan produksi (tidak menggagalkan PRD lama)" },
+  };
+}
+
+function readinessCoverage(md: string): number {
+  const keys = Object.keys(READINESS_PATTERNS) as ReadinessKey[];
+  const present = keys.filter((k) => READINESS_PATTERNS[k].test(md)).length;
+  return Math.round((present / keys.length) * 100);
+}
+
 /** Validasi PRD PERUBAHAN KECIL — struktur ringkas 9 section. */
 export function validateChangePrd(md: string, lang: string): Check[] {
   const id = lang !== "en";
@@ -203,6 +229,10 @@ export function validateFeaturePrd(md: string, lang: string): Check[] {
 
   const opinions = countOpinionLines(md, lang);
   checks.push({ key: "opinion_words", status: opinions.length ? "warning" : "pass", detail: { count: opinions.length, samples: opinions.slice(0, 5) } });
+
+  // kesiapan produksi (warning, bukan fail, agar PRD lama tetap lolos)
+  checks.push(readinessCheck(md, "env_vars_present"));
+  checks.push(readinessCheck(md, "deployment_topology_present"));
 
   return checks;
 }
@@ -299,6 +329,11 @@ export function validatePrd(md: string, lang: string, sourceProjectName?: string
     });
   }
 
+  // 10-12. kesiapan produksi (warning, bukan fail, agar PRD lama tetap lolos)
+  checks.push(readinessCheck(md, "env_vars_present"));
+  checks.push(readinessCheck(md, "deployment_topology_present"));
+  checks.push(readinessCheck(md, "seed_data_present"));
+
   return checks;
 }
 
@@ -357,6 +392,7 @@ export interface PrdQualityMetrics {
   ambiguityIndex: number;
   nonGoalCoverage: boolean;
   executableChecksCount: number;
+  readinessCoverage: number;
   qualityScore: number;
 }
 
@@ -381,17 +417,21 @@ export function computePrdMetrics(md: string, lang: string): PrdQualityMetrics {
   const cmdMatches = md.match(/`(?:npm|pnpm|yarn|bun|npx|pytest|go test|cargo test|playwright|vitest|jest)[^`\n]{1,80}`/gi) ?? [];
   const executableChecksCount = new Set(cmdMatches).size;
 
+  const readiness = readinessCoverage(md);
+
   let score = 0;
-  score += Math.round((testabilityRatio / 100) * 40);
-  score += ambiguityIndex === 0 ? 25 : ambiguityIndex <= 0.2 ? 15 : 5;
-  score += nonGoalCoverage ? 20 : 0;
+  score += Math.round((testabilityRatio / 100) * 35);
+  score += ambiguityIndex === 0 ? 20 : ambiguityIndex <= 0.2 ? 12 : 4;
+  score += nonGoalCoverage ? 15 : 0;
   score += executableChecksCount >= 2 ? 15 : executableChecksCount === 1 ? 8 : 0;
+  score += Math.round((readiness / 100) * 15);
 
   return {
     testabilityRatio,
     ambiguityIndex,
     nonGoalCoverage,
     executableChecksCount,
+    readinessCoverage: readiness,
     qualityScore: Math.min(100, score),
   };
 }

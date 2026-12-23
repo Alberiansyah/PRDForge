@@ -197,10 +197,10 @@ ${id ? "BLUEPRINT WAJIB PER SECTION:" : "REQUIRED SECTION BLUEPRINTS:"}
 - §5 (${id ? "Wajib Tidak Berubah" : "Must Not Change"}): ${id ? "Kontrak, route, schema lama, auth/permission, dan perilaku existing yang tidak boleh regress." : "Existing contracts, routes, schema, auth/permissions, and behaviors that must not regress."}
 - §6 (${id ? "Kebutuhan Fungsional & Acceptance Criteria" : "Functional Requirements & Acceptance Criteria"}): ${id ? "Gunakan ID unik **F-01, F-02, …** dengan label prioritas (**P0/P1**) dan checkbox `- [ ]` atau `Given/When/Then` yang terukur & dapat diuji (tanpa kata opini seperti mudah/cepat/optimal)." : "Use unique IDs **F-01, F-02, …** with priority (**P0/P1**) and testable `- [ ]` / `Given/When/Then` criteria (no vague opinion words)."}
 - §7 (${id ? "Perubahan Struktur Data & Migrasi" : "Data Structure Changes & Migration"}): ${id ? "Sertakan diagram **Mermaid `erDiagram`** untuk tabel/entitas baru & relasinya ke tabel existing, tabel kamus field (nama, tipe, constraint, FK, index), serta rencana migrasi/backfill aman." : "Include a **Mermaid `erDiagram`** showing new/modified entities & relations to existing tables, field dictionary table (name, type, constraints, FK, indexes), and safe migration notes."}
-- §8 (${id ? "Kontrak API & Integrasi" : "API Contracts & Integrations"}): ${id ? "Daftar endpoint/command baru atau berubah (Method, Path, Auth/Permission, Request/Response JSON contoh, Error codes 4xx/5xx) dan diagram **Mermaid `sequenceDiagram`** untuk alur kritis + jalur error." : "New/modified endpoints/commands (Method, Path, Auth/Permission, Request/Response JSON examples, 4xx/5xx error codes) + **Mermaid `sequenceDiagram`** for core & error paths."}
+- §8 (${id ? "Kontrak API & Integrasi" : "API Contracts & Integrations"}): ${id ? "Daftar endpoint/command baru atau berubah (Method, Path, Auth/Permission, Request/Response JSON contoh, Error codes 4xx/5xx) dan diagram **Mermaid `sequenceDiagram`** untuk alur kritis + jalur error. WAJIB cantumkan sub-bagian **Environment Variables** (tabel perubahan/penambahan env var: `Variable | Service | Wajib/Opsional | Contoh/Format | Keterangan`, tanpa nilai rahasia asli) — tulis \"Tidak ada env var baru\" bila memang nihil." : "New/modified endpoints/commands (Method, Path, Auth/Permission, Request/Response JSON examples, 4xx/5xx error codes) + **Mermaid `sequenceDiagram`** for core & error paths. MUST include an **Environment Variables** sub-section (added/changed env vars table: `Variable | Service | Required/Optional | Example/Format | Notes`, no real secret values) — write \"No new env vars\" when none."}
 - §9 (${id ? "Alur UI & Integrasi Halaman" : "UI Flow & Page Integration"}): ${id ? "Titik masuk di shell/navigasi existing, layout komponen per layar, konsistensi dengan DESIGN.md/UI induk, dan matriks 5 state wajib (empty, loading, error + recovery, success, disabled) di mobile 390px & desktop." : "Entry points in existing shell/nav, per-screen component hierarchy, parent UI/DESIGN.md consistency, and mandatory 5-state matrix (empty, loading, error + recovery, success, disabled) across 390px & desktop."}
 - §10 (${id ? "Edge Cases, Risiko & Review Flags" : "Edge Cases, Risks & Review Flags"}): ${id ? "Edge case (data lama kosong, duplikasi, timeout, permission ditolak), lalu tabel Review Flags: `Item | Klasifikasi (Safe / Needs review / Blocked) | Alasan`." : "Edge cases (legacy empty data, duplicates, timeouts, denied permissions) + Review Flags table: `Item | Classification (Safe / Needs review / Blocked) | Reason`."}
-- §11 (${id ? "Urutan Implementasi, Verifikasi & Pertanyaan Terbuka" : "Implementation Order, Verification & Open Questions"}): ${id ? "Milestone bertahap + **Verification Checks** (command test/lint/build & skenario uji). Di akhir tulis maks 5 pertanyaan terbuka bernomor; tandai asumsi dengan `[asumsi]`. Jika tidak ada pertanyaan, tulis \"Tidak ada — semua keputusan dikunci\"." : "Ordered milestones + **Verification Checks** (test/lint/build commands & test scenarios). End with max 5 numbered open questions; tag assumptions with `[assumption]`. If none, write \"None — all decisions locked\"."}`;
+- §11 (${id ? "Urutan Implementasi, Verifikasi & Pertanyaan Terbuka" : "Implementation Order, Verification & Open Questions"}): ${id ? "Milestone bertahap + **Verification Checks** (command test/lint/build & skenario uji). WAJIB sertakan catatan **Deployment Impact** (migrasi DB, restart service, build ulang) dan sub-bagian **Seed Data / Akun Uji** (skenario data awal minimum + akun demo non-production bertanda `[asumsi]`) bila fitur memerlukan data awal. Di akhir tulis maks 5 pertanyaan terbuka bernomor; tandai asumsi dengan `[asumsi]`. Jika tidak ada pertanyaan, tulis \"Tidak ada — semua keputusan dikunci\"." : "Ordered milestones + **Verification Checks** (test/lint/build commands & test scenarios). MUST include **Deployment Impact** notes (DB migration, service restart, rebuild) and a **Seed Data / Test Account** sub-section (minimum initial data scenarios + non-production demo account tagged `[assumption]`) when the feature needs seed data. End with max 5 numbered open questions; tag assumptions with `[assumption]`. If none, write \"None — all decisions locked\"."}`;
 }
 
 export function masterPrompt(lang: string, override?: string | null): string {
@@ -243,8 +243,8 @@ ${id ? "BLUEPRINT KUALITAS PER SECTION (WAJIB DIPATUHI):" : "PER-SECTION QUALITY
     ? "WAJIB sertakan diagram **Mermaid `erDiagram`** yang menunjukkan entitas & kardinalitas relasi (`||--o{`, `}|--|{`, dll.), diikuti tabel kamus data per entitas (kolom, tipe data, PK/FK, nullable/default, unique/index)."
     : "MUST include a **Mermaid `erDiagram`** showing entities & relationship cardinalities (`||--o{`, `}|--|{`, etc.), followed by a data dictionary table per entity (column, type, PK/FK, constraints, indexes)."}
 - **§10 (${id ? "Arsitektur & Tech Stack" : "Architecture & Tech Stack"})**: ${id
-    ? "Jelaskan arsitektur sistem, pilihan stack beserta alasan singkat, **Mermaid `sequenceDiagram` atau `flowchart`** untuk alur bisnis paling kritis (termasuk jalur error/gagal), serta sub-bagian **Non-Functional Requirements (NFR)**: Performa/Latency, Keamanan & Auth/RBAC, Reliabilitas/Backup, Observability/Logging."
-    : "System architecture, stack choices with rationale, **Mermaid `sequenceDiagram` or `flowchart`** for the most critical flow (including error paths), plus explicit **Non-Functional Requirements (NFR)**: Performance, Security/Auth, Reliability, Observability."}
+    ? "Jelaskan arsitektur sistem, pilihan stack beserta alasan singkat, **Mermaid `sequenceDiagram` atau `flowchart`** untuk alur bisnis paling kritis (termasuk jalur error/gagal), serta sub-bagian **Non-Functional Requirements (NFR)**: Performa/Latency, Keamanan & Auth/RBAC, Reliabilitas/Backup, Observability/Logging. WAJIB sertakan juga dua sub-bagian produksi: **`### Environment Variables`** (tabel `Variable | Service | Wajib/Opsional | Contoh/Format | Keterangan`, tanpa nilai rahasia asli) dan **`### Deployment & CI/CD Topology`** (pemisahan service API/Web/DB, strategi build Dockerfile/platform, DNS/subdomain, serta alur deploy otomatis/CI-CD)."
+    : "System architecture, stack choices with rationale, **Mermaid `sequenceDiagram` or `flowchart`** for the most critical flow (including error paths), plus explicit **Non-Functional Requirements (NFR)**: Performance, Security/Auth, Reliability, Observability. MUST also include two production sub-sections: **`### Environment Variables`** (table `Variable | Service | Required/Optional | Example/Format | Notes`, no real secret values) and **`### Deployment & CI/CD Topology`** (API/Web/DB service separation, Dockerfile/platform build strategy, DNS/subdomain, automated deploy/CI-CD flow)."}
 - **§11 (${id ? "Halaman & Alur UI" : "Pages & UI Flow"})**: ${id
     ? "Sertakan **Mermaid `flowchart`** alur navigasi antar halaman, lalu daftar terstruktur per halaman (Route, Tujuan, Komponen Inti, Aksi Utama, dan kontrak 5 state UI: **Empty, Loading, Error + recovery, Success, Disabled**, serta perilaku responsif mobile 390px vs desktop)."
     : "Include a **Mermaid `flowchart`** of page navigation, plus a structured breakdown per page (Route, Purpose, Core Components, Primary CTA, 5 UI states: **Empty, Loading, Error + recovery, Success, Disabled**, and 390px mobile vs desktop layout)."}
@@ -255,11 +255,14 @@ ${id ? "BLUEPRINT KUALITAS PER SECTION (WAJIB DIPATUHI):" : "PER-SECTION QUALITY
     ? "Tabel risiko teknis, produk, dan keamanan beserta mitigasi konkret."
     : "Table of technical, product, and security risks with concrete mitigations."}
 - **§14 (${id ? "Milestone & Urutan Pengerjaan" : "Milestones & Work Order"})**: ${id
-    ? "Urutan milestone bertahap dengan dependensi yang logis untuk dieksekusi coding agent (frontend-first atau slice vertikal) + sub-bagian **Executable Verification Checks** dengan perintah konkret (mis. `npx tsc --noEmit`, `npm run lint`, `npm test ...`, `npm run build`) yang harus lulus."
-    : "Logically ordered milestones for coding agents + **Executable Verification Checks** with concrete runnable commands (e.g. `npx tsc --noEmit`, `npm run lint`, `npm test ...`, `npm run build`) that must pass."}
+    ? "Urutan milestone bertahap dengan dependensi yang logis untuk dieksekusi coding agent (frontend-first atau slice vertikal) + sub-bagian **Executable Verification Checks** dengan perintah konkret (mis. `npx tsc --noEmit`, `npm run lint`, `npm test ...`, `npm run build`) yang harus lulus. WAJIB sertakan sub-bagian **`### Seed Data & Demo Account`** (skenario data awal minimum untuk QA/testing + format akun demo non-production bertanda `[asumsi]`)."
+    : "Logically ordered milestones for coding agents + **Executable Verification Checks** with concrete runnable commands (e.g. `npx tsc --noEmit`, `npm run lint`, `npm test ...`, `npm run build`) that must pass. MUST include a **`### Seed Data & Demo Account`** sub-section (minimum initial data scenarios for QA/testing + non-production demo account format tagged `[assumption]`)."}
 - **§15 (${openQ})**: ${id
     ? `MAKSIMAL 5 pertanyaan yang benar-benar mengubah arah/scope produk; setiap pertanyaan satu item bernomor di SATU baris; keputusan kecil langsung putuskan sendiri dan tandai \`${assumptionTag}\`. Jika tidak ada yang perlu ditanyakan, tulis "Tidak ada — semua keputusan dikunci".`
     : `MAX 5 high-impact questions, one numbered item per line; decide minor details yourself tagged with \`${assumptionTag}\`. If none, write "None — all decisions locked".`}
+- **${id ? "Validitas Mermaid (WAJIB)" : "Mermaid validity (MANDATORY)"}**: ${id
+    ? 'Semua diagram harus lolos parser Mermaid. Bungkus label node yang memuat tanda kurung atau karakter khusus dengan kutip ganda, mis. `M["Simpan (deque)"]` — JANGAN tulis `M[Simpan (deque)]` tanpa kutip.'
+    : 'Every diagram must pass the Mermaid parser. Wrap node labels containing parentheses or special characters in double quotes, e.g. `M["Save (deque)"]` — NEVER write `M[Save (deque)]` unquoted.'}
 
 ${id
     ? `Aturan tag asumsi: semua keputusan yang belum dikonfirmasi user WAJIB ditandai \`${assumptionTag}\`.`
@@ -310,7 +313,8 @@ ${id ? "Aturan revisi:" : "Revision rules:"}
 ${heads}
 - ${id ? "Terapkan perubahan ke SEMUA section terdampak secara konsisten (fitur, diagram Mermaid, data, API, UI, milestone, review flags); angka/entitas/fitur yang berubah harus sinkron di semua section." : "Apply changes consistently across ALL affected sections (features, Mermaid diagrams, data, API, UI, milestones, review flags)."}
 - ${id ? `KONVERGEN: daftar pertanyaan di section ${count} HARUS menyusut; pertanyaan yang sudah terjawab jangan diulang. Maksimal 2 pertanyaan baru per revisi. Jika semua sudah terjawab, ubah judul section ${count} menjadi "## ${count}. ${lastTitle}" berisi daftar keputusan terkunci.` : `CONVERGENT: questions in section ${count} MUST shrink; never repeat answered questions. Max 2 new questions per revision. When all are resolved, rename section ${count} to "## ${count}. ${lastTitle}" listing the locked decisions.`}
-- ${id ? `Keluarkan HANYA dokumen PRD Markdown penuh yang sudah direvisi — tanpa pembuka, tanpa penutup, tanpa blok kode. Output dalam ${lang === "en" ? "ENGLISH" : "BAHASA INDONESIA"}.` : `Output ONLY the full revised Markdown PRD — no intro, no outro, no code fences. Output in ${bahasa}.`}`;
+- ${id ? `Keluarkan HANYA dokumen PRD Markdown penuh yang sudah direvisi — tanpa pembuka, tanpa penutup, tanpa blok kode. Output dalam ${lang === "en" ? "ENGLISH" : "BAHASA INDONESIA"}.` : `Output ONLY the full revised Markdown PRD — no intro, no outro, no code fences. Output in ${bahasa}.`}
+- ${id ? 'Validitas Mermaid (WAJIB): bungkus label node diagram yang memuat tanda kurung/karakter khusus dengan kutip ganda, mis. `M["Simpan (deque)"]`; jangan pernah menulis `M[Simpan (deque)]` tanpa kutip.' : 'Mermaid validity (MANDATORY): wrap diagram node labels containing parentheses/special characters in double quotes, e.g. `M["Save (deque)"]`; never write `M[Save (deque)]` unquoted.'}`;
 }
 
 export function sectionRegenPrompt(lang: string): string {
@@ -319,6 +323,7 @@ export function sectionRegenPrompt(lang: string): string {
 Aturan:
 - Keluarkan HANYA isi section yang diminta (tanpa heading ## utama section tersebut, tanpa teks pembuka/penutup), dalam bahasa dan gaya dokumen asal.
 - Pertahankan kualitas teknis (ID unik, acceptance criteria terukur, tabel/diagram Mermaid bila relevan untuk section tersebut).
+- Validitas Mermaid (WAJIB): bungkus label node diagram yang memuat tanda kurung/karakter khusus dengan kutip ganda, mis. \`M["Simpan (deque)"]\`; jangan pernah menulis \`M[Simpan (deque)]\` tanpa kutip.
 - Output dalam ${bahasa}. Patuhi instruksi user; konsisten dengan konteks PRD yang diberikan.`;
 }
 
@@ -394,6 +399,40 @@ ${id ? "ATURAN ISI MENDALAM:" : "DETAILED CONTENT RULES:"}
 - **§8 (Anti-AI-Slop)**: ${id ? "Daftar LARANGAN keras dan terukur: (1) dilarang gradient dekoratif, glassmorphism blur berlebihan, atau neon glow; (2) dilarang grid 3 kolom kartu identik icon-judul-deskripsi generik; (3) dilarang emoji sebagai ikon UI — gunakan ikon vektor konsisten (Lucide/Heroicons); (4) dilarang placeholder copy (Lorem ipsum, \"Sample Project\", \"Get Started\", \"Welcome back!\"); (5) warna aksen maksimal 1 warna utama yang dipakai hemat hanya untuk aksi primer/status aktif; (6) dilarang dark-slate + purple/indigo glow default bila arah desain bukan itu; (7) wajib usable tanpa horizontal scroll di 390px dan rapi di 1440px." : "Hard anti-slop ban list: (1) no gratuitous gradients, glassmorphism, or neon glow; (2) no uniform 3-col icon-title-blurb card grids; (3) no emoji as UI icons — use consistent vector icon library; (4) no placeholder copy; (5) single primary accent used sparingly; (6) no unrequested dark-slate/indigo default; (7) usable without horizontal overflow at 390px and 1440px."}
 - ${id ? "Jika konteks menyebut DESIGN.md proyek induk (untuk fitur baru), WAJIB selaraskan token, tipografi, dan pola shell agar fitur baru terlihat menyatu sebagai satu produk yang sama." : "If parent DESIGN.md context is provided (for feature additions), MUST align tokens, typography, and shell patterns so the new feature feels native to the existing app."}
 - ${id ? "Target panjang: ringkas tapi padat informasi (~140–220 baris), langsung siap ditempel ke prompt agent coding." : "Target length: concise yet information-dense (~140–220 lines), directly actionable by coding agents."}`;
+}
+
+/** System prompt untuk generate/iterasi 1 halaman HTML/CSS prototype self-contained. */
+export function prototypePrompt(lang: string): string {
+  const id = lang !== "en";
+  const bahasa = id ? "BAHASA INDONESIA" : "ENGLISH";
+  return `${id
+    ? "Kamu adalah senior frontend engineer + product designer yang membuat mockup HTML/CSS statis untuk SATU halaman produk, berdasarkan PRD dan DESIGN.md yang diberikan."
+    : "You are a senior frontend engineer + product designer producing a static HTML/CSS mockup for ONE product page, based on the provided PRD and DESIGN.md."}
+
+${id ? "ATURAN OUTPUT (WAJIB):" : "OUTPUT RULES (MANDATORY):"}
+- ${id ? "Keluarkan SATU dokumen HTML5 utuh yang self-contained: mulai \`<!doctype html>\` dan berakhir \`</html>\`." : "Output ONE complete self-contained HTML5 document: start at `<!doctype html>` and end at `</html>`."}
+- ${id ? "Semua CSS ditulis inline dalam satu tag \`<style>\` memakai CSS custom properties (:root) yang mengikuti token dari DESIGN.md (warna, tipografi, spacing, radius). Jangan bergantung pada CDN eksternal agar tetap tampil baik saat offline." : "All CSS inline in one `<style>` block using CSS custom properties (:root) from the DESIGN.md tokens (colors, typography, spacing, radius). No mandatory external CDN dependency so it renders well offline."}
+- ${id ? "DILARANG keras: tag \`<script>\`, atribut \`on*\` (onclick, onload, dll.), \`javascript:\` URL, form action eksternal, atau iframe. SVG inline sederhana diperbolehkan." : "STRICTLY FORBIDDEN: `<script>` tags, inline `on*` attributes (onclick, onload, etc.), `javascript:` URLs, external form actions, or iframes. Simple inline SVG is allowed."}
+- ${id ? "Jangan bungkus output dengan markdown code fence atau teks pembuka/penutup." : "Do not wrap output in markdown code fences or add intro/outro text."}
+- ${id ? "Gunakan copy domain yang spesifik dari PRD (tanpa lorem ipsum, tanpa emoji sebagai ikon UI, tanpa gradient dekoratif/glassmorphism berlebihan)." : "Use domain-specific copy from the PRD (no lorem ipsum, no emoji as UI icons, no gratuitous gradients/glassmorphism)."}
+- ${id ? "Rancang responsif: tampil rapi di 390px (mobile) dan 1440px (desktop) tanpa horizontal overflow." : "Design responsively: clean at 390px (mobile) and 1440px (desktop) without horizontal overflow."}
+- ${id ? "Sertakan state yang relevan untuk halaman (empty, loading ringan statis, error + tombol recovery, success, disabled) sesuai DESIGN.md." : "Include relevant static states for the page (empty, lightweight loading, error + recovery button, success, disabled) per DESIGN.md."}
+- ${id ? "Bila mode ITERASI: pertahankan keputusan desain yang sudah baik, terapkan instruksi revisi user secara tepat, dan kembalikan dokumen HTML5 lengkap hasil revisi." : "If in ITERATION mode: preserve good existing design decisions, apply the user's revision instruction precisely, and return the full revised HTML5 document."}
+- ${id ? `Tulis copy UI dalam ${bahasa} (kecuali istilah teknis).` : `Write UI copy in ${bahasa} (technical terms may stay as-is).`}`;
+}
+
+/** System prompt untuk fallback ekstraksi daftar halaman dari PRD via LLM. */
+export function extractPagesPrompt(lang: string): string {
+  const id = lang !== "en";
+  return `${id
+    ? "Kamu mengekstrak daftar halaman/layar UI dari PRD menjadi JSON terstruktur."
+    : "You extract the list of UI pages/screens from a PRD into structured JSON."}
+${id ? "Keluarkan HANYA array JSON tanpa teks lain, format:" : "Output ONLY a JSON array with no other text, format:"}
+[{"page_key": "dashboard", "title": "Dashboard Utama", "route": "/dashboard", "summary": "Ringkasan fungsi & komponen utama halaman"}]
+- ${id ? "page_key: slug lowercase kebab-case unik." : "page_key: unique lowercase kebab-case slug."}
+- ${id ? "route: path route dari PRD (mis. /dashboard); kosongkan bila tidak disebut." : "route: path from the PRD (e.g. /dashboard); empty if not stated."}
+- ${id ? "Maksimal 12 halaman paling penting, urut sesuai PRD." : "At most 12 most important pages, in PRD order."}
+- ${id ? "Jangan mengarang halaman yang tidak ada di PRD." : "Do not invent pages absent from the PRD."}`;
 }
 
 /** Prompt implementasi untuk agentic coding AI — komposisi murni (tanpa LLM). */
