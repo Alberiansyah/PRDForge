@@ -70,6 +70,9 @@ export default function PrototypeWorkspacePage() {
   const [viewportHint, setViewportHint] = useState<"mobile" | "desktop">("desktop");
 
   const [busy, setBusy] = useState(false);
+  const [streamHtml, setStreamHtml] = useState("");
+  const [progress, setProgress] = useState("");
+  const [thinkText, setThinkText] = useState("");
   const [extractBusy, setExtractBusy] = useState(false);
   const [addBusy, setAddBusy] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -187,6 +190,9 @@ export default function PrototypeWorkspacePage() {
     setBusy(true);
     setError("");
     setNotice("");
+    setStreamHtml("");
+    setThinkText("");
+    setProgress("Menghubungkan…");
     setLastAction({ type: "generate", pageKey });
     try {
       const res = await fetch(`/api/projects/${slug}/prototypes/${encodeURIComponent(pageKey)}/generate`, {
@@ -194,17 +200,70 @@ export default function PrototypeWorkspacePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ instruction: instruction.trim(), viewport_hint: viewportHint }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      const updated: PrototypeItem | undefined = data.prototype;
-      if (updated) setPrototypes((prev) => prev.map((p) => (p.page_key === pageKey ? updated : p)));
-      setInstruction("");
-      setNotice(`Prototype "${updated?.title ?? pageKey}" v${updated?.version_no ?? "?"} tersimpan.`);
+      if (!res.ok || !res.body) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error ?? `HTTP ${res.status}`);
+      }
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      let acc = "";
+      let think = "";
+      let hadError = false;
+      let doneProto: PrototypeItem | null = null;
+      while (true) {
+        const { done: d, value } = await reader.read();
+        if (d) break;
+        buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const raw = buf.slice(0, i);
+          buf = buf.slice(i + 2);
+          for (const line of raw.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            try {
+              const ev = JSON.parse(line.slice(5));
+              if (ev.type === "thinking") {
+                think += ev.text;
+                setThinkText(think);
+                setProgress("AI sedang berpikir…");
+              } else if (ev.type === "content") {
+                acc += ev.text;
+                setStreamHtml(acc);
+                setProgress("AI menulis HTML…");
+              } else if (ev.type === "warn") {
+                setProgress(ev.message);
+              } else if (ev.type === "error") {
+                hadError = true;
+                setError(ev.message);
+              } else if (ev.type === "done" && ev.prototype) {
+                doneProto = ev.prototype as PrototypeItem;
+              }
+            } catch {}
+          }
+        }
+      }
+      if (doneProto) {
+        const updated = doneProto;
+        setStreamHtml("");
+        setPrototypes((prev) => prev.map((p) => (p.page_key === pageKey ? updated : p)));
+        setInstruction("");
+        setNotice(`Prototype "${updated.title}" v${updated.version_no} tersimpan.`);
+      } else if (!hadError) {
+        setError(
+          acc
+            ? "Stream terputus di tengah — HTML sejauh ini tidak tersimpan (belum lengkap). Jalankan ulang generate."
+            : "Tidak ada output dari model. Jalankan ulang generate."
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(msg);
     } finally {
       setBusy(false);
+      setStreamHtml("");
+      setProgress("");
+      setThinkText("");
     }
   }
 
@@ -421,6 +480,7 @@ export default function PrototypeWorkspacePage() {
               ✕ {error}
             </Banner>
           )}
+          {busy && progress && <Banner tone="warn">⏳ {progress}</Banner>}
           {notice && <Banner tone="ok">✓ {notice}</Banner>}
 
           {pageLoading ? (
@@ -487,13 +547,14 @@ export default function PrototypeWorkspacePage() {
 
               <div className="pf-card overflow-hidden">
                 <PrototypePreview
-                  html={active.html_content}
+                  html={busy && streamHtml ? streamHtml : active.html_content}
                   projectSlug={slug}
                   pageKey={active.page_key}
                   title={active.title}
                   versionNo={active.version_no}
                   model={active.model}
                   loading={busy}
+                  thinkText={busy ? thinkText : ""}
                   onViewportChange={setViewportHint}
                 />
               </div>

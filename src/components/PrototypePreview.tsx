@@ -12,6 +12,8 @@ export interface PrototypePreviewProps {
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
+  /** Teks reasoning model (streamed) — tampil sebagai panel collapsible saat generate. */
+  thinkText?: string;
   onViewportChange?: (viewport: "mobile" | "desktop") => void;
 }
 
@@ -30,6 +32,7 @@ export default function PrototypePreview({
   loading,
   error,
   onRetry,
+  thinkText,
   onViewportChange,
 }: PrototypePreviewProps) {
   const [viewport, setViewport] = useState<"mobile" | "desktop">("desktop");
@@ -55,6 +58,19 @@ export default function PrototypePreview({
   const frameHeightRef = useRef(frameHeight);
   frameHeightRef.current = frameHeight;
   const hasHtml = Boolean(html && html.trim());
+  const hasThink = Boolean(thinkText && thinkText.trim());
+  const [thinkOpen, setThinkOpen] = useState(false);
+  const thinkRef = useRef<HTMLPreElement | null>(null);
+  // Auto-buka saat reasoning mengalir (belum ada HTML), auto-tutup begitu konten mulai ditulis
+  useEffect(() => {
+    if (loading && hasThink && !hasHtml) setThinkOpen(true);
+  }, [loading, hasThink, hasHtml]);
+  useEffect(() => {
+    if (loading && hasHtml) setThinkOpen(false);
+  }, [loading, hasHtml]);
+  useEffect(() => {
+    if (thinkOpen && thinkRef.current) thinkRef.current.scrollTop = thinkRef.current.scrollHeight;
+  }, [thinkText, thinkOpen]);
   const panningActive = tool === "pan" || spaceDown;
 
   function selectViewport(next: "mobile" | "desktop") {
@@ -370,8 +386,32 @@ export default function PrototypePreview({
           </div>
         )}
 
-        {/* loading skeleton */}
-        {loading ? (
+        {/* reasoning panel (streamed thinking) */}
+        {hasThink && (loading || thinkOpen) && (
+          <div className="border-b" style={{ borderColor: "var(--border)" }}>
+            <button
+              type="button"
+              onClick={() => setThinkOpen((v) => !v)}
+              className="w-full flex items-center gap-2 px-3 py-2 text-[11px] text-[color:var(--muted)] hover:text-white transition-colors"
+            >
+              <span className="w-2 h-2 rounded-full bg-[color:var(--accent)] animate-pulse shrink-0" />
+              <span className="font-medium">Reasoning model</span>
+              <span className="ml-auto">{thinkOpen ? "Tutup ▴" : "Lihat ▾"}</span>
+            </button>
+            {thinkOpen && (
+              <pre
+                ref={thinkRef}
+                className="px-3 pb-2 text-[10px] leading-relaxed font-mono whitespace-pre-wrap break-words overflow-auto"
+                style={{ color: "var(--muted)", maxHeight: "220px" }}
+              >
+                {thinkText}
+              </pre>
+            )}
+          </div>
+        )}
+
+        {/* loading skeleton — hanya saat belum ada HTML; begitu stream mengalir, tampilkan preview live */}
+        {loading && !hasHtml ? (
           <div className="p-4 space-y-3" aria-busy="true" aria-label="Sedang membuat prototype">
             <div className="flex items-center gap-2 text-xs text-[color:var(--muted)]">
               <span className="w-2 h-2 rounded-full bg-[color:var(--accent)] animate-pulse" />
